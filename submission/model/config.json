@@ -1,0 +1,46 @@
+{
+  "label_names": [
+    "Enlarged Cardiomediastinum",
+    "Pneumothorax",
+    "Consolidation",
+    "Pneumonia",
+    "Edema",
+    "Cardiomegaly",
+    "Atelectasis",
+    "Lung Opacity",
+    "Pleural Effusion",
+    "No Finding"
+  ],
+  "category_ids": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "image_size": 160,
+  "batch_size": 16,
+  "num_workers": 2,
+  "dropout": 0.5,
+  "threshold": 0.5,
+  "aggregation": "mean",
+  "checkpoint_file": "best_model.pth",
+  "submission_columns": [
+    "Subject_id",
+    "Study_id",
+    "Predict_class",
+    "Probability"
+  ],
+  "best_epoch": 19,
+  "best_macro_auc": 0.7315321659890391,
+  "best_macro_f1": 0.16867315243286046,
+  "baseline_macro_auc": 0.45565766074120884,
+  "baseline_macro_f1": 0.04786482633134671,
+  "selection_metric": "macro_auc",
+  "saved_at": "2026-10-16T18:16:14+08:00"
+}

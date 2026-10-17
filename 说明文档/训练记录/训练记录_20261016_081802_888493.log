@@ -1,0 +1,9 @@
+胸部X光多标签分类训练开始
+device: cpu
+train_images: 30344, valid_images: 1422, batch_size: 8, epochs: 50, lr: 0.0001
+训练记录: C:\Users\LENOVO\Desktop\计算机能力挑战赛——人工智能赛道\说明文档\训练记录\训练记录_20261016_081802_888493.log
+训练 epoch 1/50 开始，进度: 0/3793
+训练 epoch 1/50 进行中，进度: 10/3793, loss: 0.66957, acc: 0.7837, time: 20.02s
+训练 epoch 1/50 进行中，进度: 24/3793, loss: 0.55112, acc: 0.8219, time: 40.03s
+训练 epoch 1/50 进行中，进度: 42/3793, loss: 0.48032, acc: 0.8315, time: 60.03s
+训练 epoch 1/50 进行中，进度: 58/3793, loss: 0.46018, acc: 0.8323, time: 80.03s

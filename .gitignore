@@ -1,0 +1,17 @@
+# 主办方数据集（禁止上传）
+/cxr_first/
+
+# 本地 IDE 配置
+/.idea/
+
+# Python 与测试缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 本计划的临时验证文件
+/tmp/
+/.superpowers/
+
+# PDF 临时渲染预览
+/*_render_check/
