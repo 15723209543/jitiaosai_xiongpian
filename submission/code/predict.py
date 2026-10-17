@@ -16,10 +16,11 @@ import torch                                    # PyTorch 框架
 import torch.nn as nn                           # 验证损失函数
 from torch.utils.data import DataLoader         # 数据加载器
 
-from model import ImageDataset, ImageModel
+from model import ImageDataset, create_model
 from utils import (
     ProgressReporter,
     aggregate_study_probabilities,
+    calibrate_probabilities,
     calculate_metrics,
     load_records,
     write_submission_csv,
@@ -110,6 +111,34 @@ def evaluate(
             "验证 AUC 跳过类别（缺少正样本或负样本）: %s"
             % metrics["excluded_auc_classes"]
         )
+    # 修改②：逐类显示0.5阈值后的阳性Study数，及时发现某一类始终预测不到。
+    output(
+        "验证集原始概率各类阳性Study数@%.1f: %s"
+        % (
+            threshold,
+            ", ".join(
+                "%d=%d" % (index + 1, count)
+                for index, count in enumerate(metrics["positive_prediction_counts"])
+            ),
+        )
+    )
+    output(
+        "验证集逐类概率校准分界点: %s | 校准后阳性Study数@0.5: %s | "
+        "校准后Macro-F1@0.5=%.5f"
+        % (
+            ", ".join(
+                "%d=%.4f" % (index + 1, value)
+                for index, value in enumerate(metrics["calibration_thresholds"])
+            ),
+            ", ".join(
+                "%d=%d" % (index + 1, count)
+                for index, count in enumerate(
+                    metrics["calibrated_positive_prediction_counts"]
+                )
+            ),
+            metrics["calibrated_macro_f1"],
+        )
+    )
     return metrics
 
 
@@ -161,7 +190,13 @@ def predict(
     device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cuda":
         torch.backends.cudnn.benchmark = True
-    model = ImageModel(len(label_names), float(config.get("dropout", 0.5))).to(device)
+    # 修改②：旧配置没有 architecture 时按 cnn_v1 加载，保护已经训练好的参数。
+    architecture = str(config.get("architecture", "cnn_v1"))
+    model = create_model(
+        architecture,
+        len(label_names),
+        float(config.get("dropout", 0.5)),
+    ).to(device)
     try:
         state_dict = torch.load(model_path, map_location=device, weights_only=True)
     except TypeError:                              # 兼容旧版 PyTorch，仅便于本地检查
@@ -191,25 +226,59 @@ def predict(
     if not probabilities:
         raise ValueError("测试集中没有可预测的图片。")
 
-    # 5. 修改②：按 Study 平均多视图概率，只有本函数调用 CSV 写出工具。
+    # 5. 修改③：按 Study 平均多视图概率，只有本函数调用 CSV 写出工具。
     aggregated = aggregate_study_probabilities(
         subject_ids,
         study_ids,
         np.concatenate(probabilities, axis=0),
     )
+    # 修改④：用验证集分界点做逐类单调校准；分界点映射为0.5但不改变AUC排序。
+    calibration_thresholds = config.get(
+        "calibration_thresholds", [0.5] * len(category_ids)
+    )
+    calibrated_probabilities = calibrate_probabilities(
+        aggregated["probabilities"], calibration_thresholds
+    )
     row_count = write_submission_csv(
         aggregated["subject_ids"],
         aggregated["study_ids"],
-        aggregated["probabilities"],
+        calibrated_probabilities,
         output_csv,
-        threshold=float(config.get("threshold", 0.5)),
         category_ids=category_ids,
     )
+    expected_rows = len(aggregated["study_ids"]) * len(category_ids)
+    if row_count != expected_rows:
+        raise RuntimeError(
+            "提交结果不完整：%d个Study应生成%d行，实际%d行。"
+            % (len(aggregated["study_ids"]), expected_rows, row_count)
+        )
 
-    # 6. 只报告可确认的信息，不伪造测试准确率。
+    # 6. 修改⑤：CSV保留十类概率；0.5阈值只用于显示各类预测阳性数量。
+    threshold = float(config.get("threshold", 0.5))
+    positive_counts = (calibrated_probabilities >= threshold).sum(axis=0)
+    print(
+        "已应用验证集逐类概率校准（分界点映射到默认阈值0.5）: %s"
+        % ", ".join(
+            "%d=%.4f" % (category_ids[index], value)
+            for index, value in enumerate(calibration_thresholds)
+        ),
+        flush=True,
+    )
+    print(
+        "默认阈值%.1f下各类预测阳性Study数: %s"
+        % (
+            threshold,
+            ", ".join(
+                "%d=%d" % (category_ids[index], int(count))
+                for index, count in enumerate(positive_counts)
+            ),
+        ),
+        flush=True,
+    )
+    # 7. 只报告可确认的信息，不伪造测试准确率。
     print("预测完成，结果文件: %s" % output_csv, flush=True)
     print(
-        "测试图片: %d, Study: %d, CSV结果行: %d"
+        "测试图片: %d, Study: %d, 每个Study类别: 10, CSV结果行: %d"
         % (len(test_dataset), len(aggregated["study_ids"]), row_count),
         flush=True,
     )

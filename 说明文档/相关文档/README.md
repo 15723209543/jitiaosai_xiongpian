@@ -9,7 +9,7 @@
 - 测试图片从 `cxr_first/test/<Subject_id>/<Study_id>/<Dicom_id>.jpg` 读取。
 - `train.py` 只训练、验证、保存最佳模型和训练记录。
 - `predict.py` 是唯一会写 `submission/results/submission.csv` 的文件。
-- 已保留两次 CPU 联调训练记录；尚未完成正式训练，也没有伪造模型、成绩或提交结果。
+- 已完成一次 `cnn_v2` 正式训练：第 18 轮最佳验证 `Macro-AUC=0.7600544`；原始 0.5 阈值 `Macro-F1=0.3227999`，验证集逐类校准后为 `0.4257506`；第 23 轮触发早停。
 
 ## 2. 目录结构
 
@@ -50,16 +50,16 @@ D:/04_深度学习神经网络/课件/md/03-卷积神经网络/卷积神经网�
 
 ANN 仅提供优化思路：基础 ANN 是 3 个 Linear；优化版增加到 5 个 Linear，并采用标准化、Adam、`lr=1e-4`。教程没有给出优化 ANN 的最终准确率，本项目不编造。
 
-当前模型仍是课堂“卷积 + ReLU + 最大池化 + 全连接”：
+当前完成训练的 `cnn_v2` 仍是课堂“卷积 + ReLU + 最大池化 + 全连接”，只做必要加深：
 
 ```text
-RGB(160x160) -> Conv(3,16) -> Pool
-    -> Conv(16,32) -> Pool
-    -> Conv(32,64) -> Pool
-    -> AdaptiveAvgPool(6,6)
-    -> Linear(2304,1024) -> Dropout
-    -> Linear(1024,512) -> Dropout
-    -> Linear(512,128)
+RGB(160x160) -> Conv(3,16) -> BN -> Pool
+    -> Conv(16,32) -> BN -> Pool
+    -> Conv(32,64) -> BN -> Pool
+    -> Conv(64,128) -> BN -> Pool
+    -> AdaptiveAvgPool(3,3)
+    -> Linear(1152,256) -> Dropout
+    -> Linear(256,128) -> Dropout
     -> Linear(128,10)
 ```
 
@@ -87,11 +87,12 @@ python .\submission\code\train.py
 训练流程：
 
 1. 按官方 `train.csv` 和 `valid.csv` 读取，不再随机划分；
-2. 每张图训练十维多标签；
+2. 每张图训练十维多标签，并用平方根类别权重减轻少数类被忽略的问题；
 3. 每轮验证时按 `(Subject_id, Study_id)` 平均同一检查的多张图概率；
 4. 输出 epoch、已处理图片数、当前 batch、loss、标签准确率、Macro-AUC、Macro-F1、耗时；
-5. 仅 Macro-AUC 严格提高时覆盖 `submission/model/best_model.pth`；
-6. 同步更新 `config.json`，并把全部终端训练信息保存在 `说明文档/训练记录`。
+5. 训练前验证磁盘中的现有模型；只有 AUC 更高，或 AUC 相同且 F1 更高时才覆盖；
+6. 最多训练 30 轮，当前训练连续 5 轮无改善时提前结束；
+7. 同步更新 `config.json`，并把全部终端训练信息保存在 `说明文档/训练记录`。
 
 正常长阶段每 20 秒输出一次真实进度，因此不会长期看不到反馈。`train.py` 不读取测试标签、不预测测试集、不生成 CSV。
 
@@ -115,7 +116,7 @@ submission/results/submission.csv
 Subject_id,Study_id,Predict_class,Probability
 ```
 
-每个 Study 输出所有概率 `>=0.5` 的类别；如果十类都低于 0.5，则输出概率最高的一类，保证每个 Study 至少一行。概率保留 8 位小数，结果按患者、检查、类别稳定排序。
+每个 Study 固定输出类别 1—10 的全部十个概率。预测时用验证集十类分界点做单调概率校准，把分界点映射到默认阈值 `0.5`；它不改变类别内排序和 AUC，也不用于删除提交行。1414 个 Study 应得到 14140 条数据行。
 
 ## 7. 代码文件职责
 
@@ -134,6 +135,6 @@ Subject_id,Study_id,Predict_class,Probability
 - 不上传 `cxr_first` 和 `.idea`；
 - `submission/code` 只保留白名单五个文件；
 - 先确认 `best_model.pth`、`config.json` 和 `submission.csv` 都来自同一次最终训练；
-- 检查 CSV 编码、四列表头、1414 个 Study 是否全部出现；
+- 检查 CSV 编码、四列表头、1414 个 Study 是否全部出现且每个 Study 恰好十行；
 - 每日最多提交两次，先在本地完成格式检查；
-- 模型参数约 297.6 万，float32 权重约 11.4 MiB；`deepStudy` 本机诊断的单张“读图+预处理+前向”平均为 74.16 ms。官网最终仍以 T4 对训练后模型的实测为准。
+- 当前 `cnn_v2` 参数量为 427,274，最佳模型约 1.64 MiB；代码仍可兼容历史 `cnn_v1`。`deepStudy` CPU 对一张真实 JPG 的读取、预处理和新结构前向诊断为 30 次平均约 16.98 ms，官网性能最终仍以 T4 实测为准。

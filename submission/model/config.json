@@ -1,4 +1,5 @@
 {
+  "architecture": "cnn_v2",
   "label_names": [
     "Enlarged Cardiomediastinum",
     "Pneumothorax",
@@ -24,10 +25,24 @@
     10
   ],
   "image_size": 160,
-  "batch_size": 16,
+  "batch_size": 32,
   "num_workers": 2,
-  "dropout": 0.5,
+  "dropout": 0.3,
   "threshold": 0.5,
+  "calibration_thresholds": [
+    0.2881825268268585,
+    0.3941565155982971,
+    0.4357934892177582,
+    0.32550156116485596,
+    0.45064547657966614,
+    0.30912110209465027,
+    0.43736037611961365,
+    0.43918558955192566,
+    0.4779583513736725,
+    0.5111792087554932
+  ],
+  "calibration_source": "official_valid_split",
+  "calibration_method": "piecewise_linear_threshold_to_0.5",
   "aggregation": "mean",
   "checkpoint_file": "best_model.pth",
   "submission_columns": [
@@ -36,11 +51,29 @@
     "Predict_class",
     "Probability"
   ],
-  "best_epoch": 19,
-  "best_macro_auc": 0.7315321659890391,
-  "best_macro_f1": 0.16867315243286046,
-  "baseline_macro_auc": 0.45565766074120884,
-  "baseline_macro_f1": 0.04786482633134671,
-  "selection_metric": "macro_auc",
-  "saved_at": "2026-10-16T18:16:14+08:00"
+  "optimizer": "AdamW",
+  "learning_rate": 0.0003,
+  "weight_decay": 0.0001,
+  "gradient_clip_norm": 5.0,
+  "early_stopping_patience": 5,
+  "pos_weight": [
+    5.739497661590576,
+    4.848762512207031,
+    4.794512748718262,
+    3.4976160526275635,
+    2.902344226837158,
+    2.104344129562378,
+    2.090830087661743,
+    1.8780118227005005,
+    1.8899590969085693,
+    1.182761549949646
+  ],
+  "best_epoch": 18,
+  "best_macro_auc": 0.7600543553976904,
+  "best_macro_f1": 0.4257506248541529,
+  "best_macro_f1_before_calibration": 0.3227998614600306,
+  "baseline_macro_auc": 0.7315321659890391,
+  "baseline_macro_f1": 0.16867315243286046,
+  "selection_metric": "macro_auc_then_calibrated_macro_f1",
+  "saved_at": "2026-10-17T15:55:15+08:00"
 }

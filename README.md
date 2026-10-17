@@ -14,11 +14,12 @@
 - 测试集：`1,414` 个 Study，对应 `2,218` 张图片。
 - 模型输出 10 个类别，采用多标签 sigmoid 概率。
 - 验证和最终提交均按 `(Subject_id, Study_id)` 对同一检查的多张图片概率逐类别取平均。
-- 训练使用 `BCEWithLogitsLoss + Adam`。
-- 最佳模型按验证集 `Macro-AUC` 严格提高保存；`Macro-F1` 作为辅助观察指标。
+- 训练使用带平方根类别权重的 `BCEWithLogitsLoss + AdamW`。
+- 最佳模型先比较验证集 `Macro-AUC`，AUC 完全相同时再比较 `Macro-F1`；新实验不会覆盖更好的历史模型。
 - `train.py` 只负责训练和验证，不生成提交 CSV。
 - `predict.py` 是正式生成 `submission.csv` 的唯一入口。
-- 当前压缩包中的 `config.json` 记录：最佳轮次 `1`，验证 `Macro-AUC=0.6614479`，`Macro-F1=0.0920341`。该结果来自当前仅完成 1 轮的联调训练，不代表正式比赛成绩。
+- 当前最佳参数为 `cnn_v2` 第 `18` 轮，验证 `Macro-AUC=0.7600544`；原始 0.5 阈值的 `Macro-F1=0.3227999`，经验证集逐类单调概率校准后为 `0.4257506`。第 23 轮因连续 5 轮未改善而提前停止。
+- 当前测试结果在默认 0.5 下十类均有阳性 Study：`1=147, 2=193, 3=137, 4=347, 5=446, 6=990, 7=696, 8=847, 9=692, 10=234`；该统计没有测试集真实标签，不代表测试准确率。
 
 ## 2. 比赛任务
 
@@ -112,26 +113,26 @@ Dicom_id,Subject_id,Study_id,ViewPosition,PatientOrientation,Rows,Columns,Predic
 ```text
 RGB 160×160
   ↓
-Conv2d(3,16,3) → ReLU → MaxPool
+Conv2d(3,16,3) → BatchNorm → ReLU → MaxPool
   ↓
-Conv2d(16,32,3) → ReLU → MaxPool
+Conv2d(16,32,3) → BatchNorm → ReLU → MaxPool
   ↓
-Conv2d(32,64,3) → ReLU → MaxPool
+Conv2d(32,64,3) → BatchNorm → ReLU → MaxPool
   ↓
-AdaptiveAvgPool(6×6)
+Conv2d(64,128,3) → BatchNorm → ReLU → MaxPool
+  ↓
+AdaptiveAvgPool(3×3)
   ↓
 Flatten
   ↓
-Linear(2304,1024) → ReLU → Dropout(0.5)
+Linear(1152,256) → ReLU → Dropout(0.3)
   ↓
-Linear(1024,512) → ReLU → Dropout(0.5)
-  ↓
-Linear(512,128) → ReLU
+Linear(256,128) → ReLU → Dropout(0.3)
   ↓
 Linear(128,10)
 ```
 
-模型共有 `2,975,658` 个参数。
+当前 `cnn_v2` 共有 `427,274` 个参数；代码同时保留 `cnn_v1` 加载器，以兼容历史参数。
 
 这里的最后一层输出是 10 个 logits，不直接使用 Softmax。因为本题是多标签任务，训练时使用：
 
@@ -219,24 +220,25 @@ python .\submission\code\train.py
 也可以使用指定解释器：
 
 ```powershell
-& "C:\Users\LENOVO\.conda\envs\jitiaosai\python.exe" .\submission\code\train.py
+& "C:\Users\LENOVO\.conda\envs\deepStudy\python.exe" .\submission\code\train.py
 ```
 
 当前训练参数：
 
 | 参数 | 当前值 |
 |---|---:|
-| Batch Size | 16 |
+| Batch Size | 32 |
 | Image Size | 160 |
 | Num Workers | 2 |
-| Epochs | 1 |
-| Learning Rate | 1e-4 |
-| Dropout | 0.5 |
+| Epochs | 最多 30；连续 5 轮无改善提前停止 |
+| Learning Rate | 3e-4；AUC 停滞时减半 |
+| Dropout | 0.3 |
 | Threshold | 0.5 |
-| Loss | BCEWithLogitsLoss |
-| Optimizer | Adam |
+| Loss | 平方根类别权重 BCEWithLogitsLoss |
+| Optimizer | AdamW，weight decay=1e-4 |
+| Gradient Clip | 5.0 |
 
-`EPOCHS=1` 是当前压缩包中的快速联调设置，不代表最终建议训练轮数。正式训练应根据固定验证集的 Macro-AUC/Macro-F1 和实际训练时间重新确定。
+轮数上限仍为 30，不靠单纯增加轮数提分；当前训练自身连续 5 轮没有改善时会提前结束。
 
 训练完成后会保存：
 
@@ -258,16 +260,14 @@ submission/model/config.json
 当前规则为：
 
 ```text
-验证 Macro-AUC 严格提高
+验证 Macro-AUC 提高，或 AUC 完全相同且 Macro-F1 提高
         ↓
 保存 best_model.pth
         ↓
 同步更新 config.json
 ```
 
-如果 Macro-AUC 没有提高，则不覆盖已有最佳模型。
-
-`Macro-F1` 用于辅助判断，但当前代码**不以 Macro-F1 作为最佳模型保存条件**。
+每次训练前会先重新验证磁盘中的现有模型。本轮没有超过它时不覆盖，因此新结构的早期轮次不会把历史更优参数降级。
 
 ## 8. 预测与提交
 
@@ -292,9 +292,9 @@ submission/model/config.json
 2. CNN 输出 10 个 logits；
 3. sigmoid 得到 10 个类别概率；
 4. 按 Study 对多张图片概率逐类别平均；
-5. 使用 `0.5` 作为默认阈值；
-6. 输出所有概率 `>=0.5` 的类别；
-7. 如果十个类别全部低于 `0.5`，保留概率最高的一个类别；
+5. 为每个 Study 写出类别 1—10 的全部十个概率；
+6. 检查每个 Study 是否恰好十行，并检查重复键；
+7. 使用验证集逐类分界点做单调概率校准，把各类分界点映射到默认阈值 0.5；
 8. 按患者、检查、类别稳定排序；
 9. 写出 UTF-8 编码的 `submission.csv`。
 
@@ -317,15 +317,11 @@ Subject_id,Study_id,Predict_class,Probability
 - `Predict_class`：1-10 的类别编号；
 - `Probability`：对应类别概率，保留 8 位小数。
 
-### 关于“全部低于 0.5”
+### 关于阈值与提交行
 
-官方规程明确了默认 `0.5` 阈值，但没有进一步规定“十个类别全部低于 0.5”时的 CSV 表示方式。
+`0.5` 用于离散标签准确率和 Macro-F1。当前模型只利用官方验证集搜索十类分界点，再通过逐类单调映射让这些分界点对应提交概率的 `0.5`；该映射保持每类样本排序，因此不改变 Macro-AUC。测评机要求每个 `Study_id` 都包含 1—10 类，所以 CSV 不能按阈值删除行。当前测试集 1414 个 Study，结果文件固定为 14140 条数据行。
 
-当前工程采用：
-
-> 全部低于 0.5 时，输出该 Study 概率最高的类别。
-
-这是本项目为保证每个 Study 至少有一条结果而采用的实现策略，不应理解为官方额外规定。若后续官方发布 sample submission 或新的校验规则，应以最新官方要求为准。
+项目内 PDF 第 13 页仍是早期的“超过 0.5 才输出、多类别写多行”示例；但[当前赛事官网](https://www.ncccu.org.cn/index/Paper/case1.html)已更新为“每个 Study_id 下都有 10 个类别”，并把阈值单独定义为可选 `Gate` 列。实际测评器也按十类完整性检查，因此以后续官网与测评器为准。当前未自定义阈值，省略可选 `Gate` 列即使用默认 0.5。
 
 ## 9. 指标概览
 
@@ -415,7 +411,7 @@ Macro-F1
 而：
 
 ```text
-batch: 40/1897
+batch: 40/949
 ```
 
 才表示当前已经处理 `40` 个 batch。
@@ -449,7 +445,7 @@ Pillow>=10,<13
 安装：
 
 ```powershell
-conda activate jitiaosai
+conda activate deepStudy
 pip install -r .\submission\code\requirements.txt
 ```
 
@@ -465,21 +461,21 @@ torchvision 0.28.0+cpu
 
 ## 12. 性能与限制
 
-当前模型参数量：
+当前已训练 `cnn_v2` 的参数量：
 
 ```text
-2,975,658
+427,274
 ```
 
-当前 `best_model.pth` 文件大小约：
+当前仓库中的 `cnn_v2 best_model.pth` 文件大小约：
 
 ```text
-11.35 MiB
+1.64 MiB
 ```
 
 明显低于官方 `500 MB` 模型大小限制。
 
-此前在本机 CPU 上进行的真实 JPG 读取、预处理和单张前向诊断平均约 `74.16 ms`，但这不是官方合规结论。正式比赛要求的单张图像端到端延迟应在官方指定的 T4 环境中重新测量。
+本次在 `deepStudy` CPU 环境对同一张真实 JPG 连续进行“读取、预处理、cnn_v2 前向”诊断，30 次平均约 `16.98 ms`；该数字只用于代码性能排查，不是官方合规结论。正式比赛仍须在指定 T4 环境中复测训练后模型。
 
 当前工程没有使用：
 

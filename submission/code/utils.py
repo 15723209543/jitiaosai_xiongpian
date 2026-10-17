@@ -8,6 +8,7 @@
 
 # 导包
 import csv                                      # 写 2026 官方提交文件
+import math                                     # 比较阈值搜索中的 F1 浮点数
 import threading                                # 修改：长时间运行时定时打印真实进度
 import time                                     # 统计阶段耗时
 from datetime import datetime                   # 训练记录文件名
@@ -332,6 +333,62 @@ def _binary_auc(y_true, y_score):
     )
 
 
+def _binary_f1(truth, prediction):
+    """来源：本项目自行编写；计算单个类别的 F1。"""
+
+    true_positive = int((truth & prediction).sum())
+    false_positive = int((~truth & prediction).sum())
+    false_negative = int((truth & ~prediction).sum())
+    denominator = 2 * true_positive + false_positive + false_negative
+    return 0.0 if denominator == 0 else 2 * true_positive / denominator
+
+
+def find_best_f1_thresholds(labels, probabilities):
+    """来源：本项目自行编写；只用验证集为每个类别搜索最大 F1 阈值。"""
+
+    labels = np.asarray(labels, dtype=np.float32)
+    probabilities = np.asarray(probabilities, dtype=np.float32)
+    if labels.shape != probabilities.shape or labels.ndim != 2 or len(labels) == 0:
+        raise ValueError("labels 与 probabilities 必须是同形状的非空二维数组。")
+
+    thresholds, f1_values = [], []
+    for index in range(labels.shape[1]):
+        truth = labels[:, index] == 1
+        scores = probabilities[:, index]
+        candidates = np.unique(
+            np.concatenate(([0.5], np.clip(scores, 1e-6, 1.0 - 1e-6)))
+        )
+        best_threshold, best_f1 = 0.5, -1.0
+        for candidate in candidates:
+            current_f1 = _binary_f1(truth, scores >= candidate)
+            if current_f1 > best_f1 + 1e-12 or (
+                math.isclose(current_f1, best_f1, rel_tol=0.0, abs_tol=1e-12)
+                and abs(float(candidate) - 0.5) < abs(best_threshold - 0.5)
+            ):
+                best_threshold, best_f1 = float(candidate), current_f1
+        thresholds.append(best_threshold)
+        f1_values.append(best_f1)
+    return thresholds, f1_values
+
+
+def calibrate_probabilities(probabilities, class_thresholds):
+    """来源：本项目自行编写；把验证阈值单调映射到0.5，同时保持类别内排序。"""
+
+    probabilities = np.asarray(probabilities, dtype=np.float32)
+    thresholds = np.asarray(class_thresholds, dtype=np.float32)
+    if probabilities.ndim != 2 or thresholds.shape != (probabilities.shape[1],):
+        raise ValueError("class_thresholds 数量必须与概率类别数一致。")
+    if not np.isfinite(probabilities).all() or (probabilities < 0).any() or (probabilities > 1).any():
+        raise ValueError("probabilities 必须是 [0,1] 内的有限数。")
+    if not np.isfinite(thresholds).all() or (thresholds <= 0).any() or (thresholds >= 1).any():
+        raise ValueError("class_thresholds 必须是 (0,1) 内的有限数。")
+
+    # 修改：分界点以下映射到[0,0.5]，以上映射到[0.5,1]；AUC排序不变。
+    lower = 0.5 * probabilities / thresholds
+    upper = 0.5 + 0.5 * (probabilities - thresholds) / (1.0 - thresholds)
+    return np.where(probabilities < thresholds, lower, upper).astype(np.float32)
+
+
 def calculate_metrics(labels, probabilities, threshold=0.5):
     """来源：本项目自行编写；计算规程要求的 Study 级 Macro-AUC/Macro-F1。"""
 
@@ -361,16 +418,26 @@ def calculate_metrics(labels, probabilities, threshold=0.5):
     for index in range(labels.shape[1]):
         truth = labels[:, index] == 1
         prediction = predictions[:, index]
-        true_positive = int((truth & prediction).sum())
-        false_positive = int((~truth & prediction).sum())
-        false_negative = int((truth & ~prediction).sum())
-        denominator = 2 * true_positive + false_positive + false_negative
-        f1_values.append(0.0 if denominator == 0 else 2 * true_positive / denominator)
+        f1_values.append(_binary_f1(truth, prediction))
+
+    # 4. 修改：验证集逐类搜索阈值，供保存模型时完成单调概率校准。
+    calibration_thresholds, calibrated_f1_values = find_best_f1_thresholds(
+        labels, probabilities
+    )
 
     return {
         "macro_auc": float(np.mean(auc_values)) if auc_values else float("nan"),
         "macro_f1": float(np.mean(f1_values)),
         "accuracy": float((predictions == (labels == 1)).mean()),
+        "positive_prediction_counts": [
+            int(predictions[:, index].sum()) for index in range(labels.shape[1])
+        ],
+        "calibration_thresholds": calibration_thresholds,
+        "calibrated_macro_f1": float(np.mean(calibrated_f1_values)),
+        "calibrated_positive_prediction_counts": [
+            int((probabilities[:, index] >= calibration_thresholds[index]).sum())
+            for index in range(labels.shape[1])
+        ],
         "valid_auc_classes": valid_classes,
         "excluded_auc_classes": excluded_classes,
     }
@@ -381,10 +448,9 @@ def write_submission_csv(
     study_ids,
     probabilities,
     output_csv,
-    threshold=0.5,
     category_ids=None,
 ):
-    """来源：本项目自行编写；按 2026 人工智能赛道四列表写可提交 CSV。"""
+    """来源：本项目自行编写；为每个 Study 写出 1-10 类完整概率。"""
 
     # 1. 检查 Study 级概率和类别编号。
     probabilities = np.asarray(probabilities, dtype=np.float32)
@@ -397,8 +463,11 @@ def write_submission_csv(
     category_ids = list(category_ids or range(1, probabilities.shape[1] + 1))
     if len(category_ids) != probabilities.shape[1] or len(set(category_ids)) != len(category_ids):
         raise ValueError("category_ids 必须与模型输出维度一一对应。")
+    if category_ids != list(range(1, CLASS_NUM + 1)):
+        raise ValueError("2026 胸片赛题要求 category_ids 固定为1-10。")
 
-    # 2. 使用默认阈值0.5；全部低于阈值时保留最高概率类别。
+    # 2. 修改：测评机会检查每个 Study 的1-10类是否完整，不能按0.5阈值删行。
+    # 阈值只用于 Macro-F1；提交文件必须保留十类连续概率供 Macro-AUC 评分。
     result_rows, seen_studies = [], set()
     for subject_id, study_id, probability in zip(subject_ids, study_ids, probabilities):
         subject_id, study_id = str(subject_id), str(study_id)
@@ -406,15 +475,19 @@ def write_submission_csv(
         if study_key in seen_studies:
             raise ValueError("提交输入包含重复 Study: %s/%s" % study_key)
         seen_studies.add(study_key)
-        selected = np.flatnonzero(probability >= float(threshold)).tolist()
-        if not selected:
-            selected = [int(np.argmax(probability))]
-        for index in selected:
+        for index in range(len(category_ids)):
             result_rows.append(
                 (subject_id, study_id, int(category_ids[index]), float(probability[index]))
             )
 
-    # 3. 按患者、检查、类别稳定排序，使用 UTF-8 且不写 DataFrame 索引。
+    # 3. 写出前再次检查行数，防止以后修改时重新出现类别缺失。
+    expected_rows = len(seen_studies) * CLASS_NUM
+    if len(result_rows) != expected_rows:
+        raise RuntimeError(
+            "提交结果不完整：应有%d行，实际%d行。" % (expected_rows, len(result_rows))
+        )
+
+    # 4. 按患者、检查、类别稳定排序，使用 UTF-8 且不写 DataFrame 索引。
     result_rows.sort(key=lambda row: (row[0], row[1], row[2]))
     output_csv = Path(output_csv)
     output_csv.parent.mkdir(parents=True, exist_ok=True)

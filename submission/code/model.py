@@ -7,9 +7,9 @@ CNN案例的实现步骤:
     todo 2. 搭建卷积神经网络。
 
 优化依据:
-    day07 CNN 基础案例测试 Acc 为 0.57；课件通过增加卷积通道和全连接参数、
-    Dropout、lr=1e-4 将案例 Acc 提升到 0.93。本项目仍以 CNN 为模板，ANN
-    只提供“增加网络深度”和标准化的优化思路。
+    day07 CNN 基础案例测试 Acc 为 0.57；课件通过增加网络容量和 Dropout 将
+    案例 Acc 提升到 0.93。本项目仍以 CNN 为模板，按 ANN 的加深思路增加卷积
+    特征层，并用 BatchNorm、小型全连接头和 Dropout 控制过拟合。
 """
 
 # 导包
@@ -94,13 +94,13 @@ def create_dataset(
     return train_dataset, valid_dataset
 
 
-# todo 2. 搭建卷积神经网络。
-class ImageModel(nn.Module):
-    """来源：以 `day07/01_CNN案例_图像分类.py` todo2 为模板；按 ANN/课件思路增加深度。"""
+# todo 2. 保留旧模型，保证已经训练好的 best_model.pth 仍可用于正式预测。
+class LegacyImageModel(nn.Module):
+    """来源：项目 v1 的课堂 CNN；仅用于兼容已经训练完成的 cnn_v1 参数。"""
 
     # 1. 初始化父类成员，搭建神经网络。
     def __init__(self, output_dim=CLASS_NUM, dropout=0.5):
-        """来源：CNN 卷积/池化/全连接写法原样迁移；新增层均在代码旁标明。"""
+        """来源：原样保留项目 v1 网络，参数名称不可修改。"""
 
         # 1.1 初始化父类成员。
         super().__init__()
@@ -134,9 +134,9 @@ class ImageModel(nn.Module):
         # 修改⑥：复用 CNN Markdown 的 Dropout，缓解训练过拟合。
         self.dropout = nn.Dropout(p=dropout)
 
-    # 2. 定义前向传播。
+    # 2. 定义旧模型前向传播。
     def forward(self, x):
-        """来源：课堂 CNN forward 原样迁移；仅按新增层顺序补入 conv3、linear3。"""
+        """来源：原样保留项目 v1 前向传播，供旧参数兼容加载。"""
 
         # 第1层：卷积层(加权求和) + 激励层(激活函数) + 池化层(降维)。
         x = self.pool1(torch.relu(self.conv1(x)))
@@ -162,6 +162,73 @@ class ImageModel(nn.Module):
 
         # 多标签损失会处理 sigmoid，所以模型这里只做输出层加权求和。
         return self.output(x)
+
+
+# todo 2. 搭建优化后的卷积神经网络。
+class ImageModel(nn.Module):
+    """来源：以课堂 CNN todo2 为模板；按 ANN 的加深思路优化卷积特征提取。"""
+
+    # 1. 初始化父类成员，搭建正式训练使用的 cnn_v2。
+    def __init__(self, output_dim=CLASS_NUM, dropout=0.3):
+        """来源：复用课堂卷积/池化/全连接写法；修改处均在代码旁说明。"""
+
+        super().__init__()
+
+        # 修改①：卷积通道按16、32、64、128逐层增加，把参数用在图像特征上。
+        self.conv1 = nn.Conv2d(3, 16, 3, 1, 0)
+        self.bn1 = nn.BatchNorm2d(16)
+        self.pool1 = nn.MaxPool2d(2, 2, 0)
+
+        self.conv2 = nn.Conv2d(16, 32, 3, 1, 0)
+        self.bn2 = nn.BatchNorm2d(32)
+        self.pool2 = nn.MaxPool2d(2, 2, 0)
+
+        self.conv3 = nn.Conv2d(32, 64, 3, 1, 0)
+        self.bn3 = nn.BatchNorm2d(64)
+        self.pool3 = nn.MaxPool2d(2, 2, 0)
+
+        # 修改②：比原模型增加一个卷积块，扩大胸片病变特征的感受野。
+        self.conv4 = nn.Conv2d(64, 128, 3, 1, 0)
+        self.bn4 = nn.BatchNorm2d(128)
+        self.pool4 = nn.MaxPool2d(2, 2, 0)
+
+        # 修改③：自适应池化到3*3，避免原模型99%以上参数集中在全连接层。
+        self.adaptive_pool = nn.AdaptiveAvgPool2d((3, 3))
+        self.linear1 = nn.Linear(128 * 3 * 3, 256)
+        self.linear2 = nn.Linear(256, 128)
+        self.output = nn.Linear(128, output_dim)
+
+        # 修改④：小型全连接头使用0.3 Dropout，缓解过拟合但不过度丢失特征。
+        self.dropout = nn.Dropout(p=dropout)
+
+    # 2. 定义正式模型前向传播。
+    def forward(self, x):
+        """来源：课堂 CNN forward；新增 BatchNorm 和第4个同结构卷积块。"""
+
+        # 卷积层(加权求和) + 标准化 + ReLU + 最大池化。
+        x = self.pool1(torch.relu(self.bn1(self.conv1(x))))
+        x = self.pool2(torch.relu(self.bn2(self.conv2(x))))
+        x = self.pool3(torch.relu(self.bn3(self.conv3(x))))
+        x = self.pool4(torch.relu(self.bn4(self.conv4(x))))
+        x = self.adaptive_pool(x)
+
+        # 全连接层保持课堂“加权求和 + ReLU”，输出层保留十个 logits。
+        x = x.reshape(x.size(0), -1)
+        x = self.dropout(torch.relu(self.linear1(x)))
+        x = self.dropout(torch.relu(self.linear2(x)))
+        return self.output(x)
+
+
+# todo 2. 根据配置创建新模型或兼容旧模型。
+def create_model(architecture="cnn_v2", output_dim=CLASS_NUM, dropout=None):
+    """来源：本项目自行编写；让新训练结构与历史 best_model.pth 同时可用。"""
+
+    architecture = str(architecture).strip().lower()
+    if architecture == "cnn_v1":
+        return LegacyImageModel(output_dim, 0.5 if dropout is None else dropout)
+    if architecture == "cnn_v2":
+        return ImageModel(output_dim, 0.3 if dropout is None else dropout)
+    raise ValueError("不支持的模型结构: %s" % architecture)
 
 
 # 测试入口：只打印模型结构和参数数量，不读取数据、不训练。
