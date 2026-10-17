@@ -265,6 +265,7 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     reference_auc = reference_metrics["macro_auc"]
     reference_f1 = reference_metrics["calibrated_macro_f1"]
     baseline_auc, baseline_f1 = reference_auc, reference_f1
+    baseline_f1_before_calibration = reference_metrics["macro_f1"]
     logger.write(
         "当前模型基线 | epoch=%d, val_loss=%.5f, val_acc=%.4f, auc=%.8f, f1=%.5f"
         % (
@@ -385,6 +386,7 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                 "best_macro_f1_before_calibration": metrics["macro_f1"],
                 "baseline_macro_auc": baseline_auc if math.isfinite(baseline_auc) else None,
                 "baseline_macro_f1": baseline_f1,
+                "baseline_macro_f1_before_calibration": baseline_f1_before_calibration,
                 "selection_metric": "macro_auc_then_calibrated_macro_f1",
                 "saved_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             }
