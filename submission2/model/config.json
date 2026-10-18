@@ -1,0 +1,47 @@
+{
+  "architecture": "resnet18",
+  "label_names": [
+    "Enlarged Cardiomediastinum",
+    "Pneumothorax",
+    "Consolidation",
+    "Pneumonia",
+    "Edema",
+    "Cardiomegaly",
+    "Atelectasis",
+    "Lung Opacity",
+    "Pleural Effusion",
+    "No Finding"
+  ],
+  "category_ids": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "image_size": 160,
+  "batch_size": 16,
+  "num_workers": 2,
+  "dropout": 0.5,
+  "threshold": 0.5,
+  "aggregation": "mean",
+  "checkpoint_file": "best_model.pth",
+  "submission_columns": [
+    "Subject_id",
+    "Study_id",
+    "Predict_class",
+    "Probability"
+  ],
+  "best_epoch": 5,
+  "best_macro_auc": 0.7458044122934465,
+  "best_macro_f1": 0.18538626869757097,
+  "baseline_macro_auc": 0.5120801056928869,
+  "baseline_macro_f1": 0.16121962298268602,
+  "selection_metric": "macro_auc",
+  "saved_at": "2026-10-18T13:43:24+08:00"
+}
