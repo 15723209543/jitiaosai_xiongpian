@@ -1,8 +1,10 @@
 """不运行正式训练的数据流与五票规则检查。"""
 
 import csv
+import io
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -230,6 +232,26 @@ class Submission4Tests(unittest.TestCase):
                         "ensemble_best_epoch": 0, "ensemble_best_states": {}}, model_path)
             with self.assertRaisesRegex(ValueError, "尚未完成有效训练"):
                 predict(model_path=model_path)
+
+    def test_legacy_weights_and_config_load_directly_from_archive(self):
+        """来源：本版本自写；迁移目录后旧权重仍可从 ZIP 热启动。"""
+
+        self.require_module("train")
+        from train import _load_legacy_member
+
+        with tempfile.TemporaryDirectory(dir=CODE_DIR.parent) as folder:
+            archive_path = Path(folder) / "legacy.zip"
+            weight_bytes = io.BytesIO()
+            torch.save({"weight": torch.tensor([1.25])}, weight_bytes)
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("submission/model/config.json",
+                                 '{"architecture":"cnn_v2","image_size":160}')
+                archive.writestr("submission/model/best_model.pth", weight_bytes.getvalue())
+            config = _load_legacy_member(archive_path, "submission/model/config.json", "json")
+            weights = _load_legacy_member(archive_path, "submission/model/best_model.pth", "pth")
+        self.assertEqual(config["architecture"], "cnn_v2")
+        self.assertEqual(config["image_size"], 160)
+        self.assertEqual(float(weights["weight"][0]), 1.25)
 
 
 if __name__ == "__main__":

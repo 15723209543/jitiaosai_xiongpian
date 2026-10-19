@@ -1,479 +1,373 @@
-"""
-案例:
-    使用课堂 CNN 训练胸部 X 光多标签分类模型。
+"""按轮依次训练五个独立模型；分别保留个人最佳与五模型组合最佳。"""
 
-本文件只保留课堂 CNN 的 todo3：train.py 只训练、验证和保存更优模型；
-每轮调用 predict.py 的 evaluate()，不预测官方测试集，也不生成 submission.csv。
-"""
+import math
+import time
+from pathlib import Path
+import json
+import io
+import zipfile
 
-# 导包
-import json                                     # 保存重建模型需要的配置
-import math                                     # 判断 Macro-AUC 是否有效
-import time                                     # 时间模块
-from datetime import datetime                   # 记录训练完成时间
-from pathlib import Path                        # 固定数据、模型和记录路径
+import numpy as np
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader
 
-import torch                                    # PyTorch 框架
-import torch.nn as nn                           # neural network，封装损失函数
-import torch.optim as optim                     # 优化器
-from torch.utils.data import DataLoader         # 数据加载器
-
-from model import create_dataset, create_model
-from predict import evaluate                    # 复用 todo4 验证函数
-from utils import CLASS_NUM, ProgressReporter, TrainingLogger
+from model import MODEL_NAMES, ImageModel, create_dataset
+from predict import evaluate
+from utils import ProgressReporter, TrainingLogger, calculate_metrics, majority_vote
 
 
-# 1. 从 train.py 所在位置回到项目根目录，再定位官方训练集和验证集。
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = PROJECT_ROOT / "cxr_first"
 TRAIN_CSV = DATA_ROOT / "train.csv"
 VALID_CSV = DATA_ROOT / "valid.csv"
 TRAIN_IMAGE_DIR = DATA_ROOT / "train"
 VALID_IMAGE_DIR = DATA_ROOT / "valid"
+MODEL_PATH = Path(__file__).resolve().parents[1] / "model" / "best_model.pth"
+RECORD_DIR = PROJECT_ROOT / "说明文档" / "训练记录"
+ARCHIVE_PATH = PROJECT_ROOT / "三个不用的模型.zip"
 
-# 2. 规程固定十类，顺序与 Predict_class 的 1-10 完全一致。
-LABEL_NAMES = [
-    "Enlarged Cardiomediastinum",
-    "Pneumothorax",
-    "Consolidation",
-    "Pneumonia",
-    "Edema",
-    "Cardiomegaly",
-    "Atelectasis",
-    "Lung Opacity",
-    "Pleural Effusion",
-    "No Finding",
-]
-CATEGORY_IDS = list(range(1, CLASS_NUM + 1))
-
-# 3. 优化后的训练参数；轮数上限不增加，连续5轮无改善时提前结束。
-ARCHITECTURE = "cnn_v2"
-BATCH_SIZE = 32
+EPOCHS = 3
+BATCH_SIZE = 64
 IMAGE_SIZE = 160
 NUM_WORKERS = 2
-EPOCHS = 30
-LEARNING_RATE = 3e-4
-WEIGHT_DECAY = 1e-4
-DROPOUT = 0.3
-THRESHOLD = 0.5
-GRADIENT_CLIP_NORM = 5.0
-EARLY_STOPPING_PATIENCE = 5
+LEARNING_RATE = 2e-4
+PATIENCE = 5
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 if DEVICE.type == "cuda":
-    torch.backends.cudnn.benchmark = True        # 固定尺寸卷积自动选择快速算法
-
-# 4. 模型与训练记录只保存到用户指定的项目位置。
-MODEL_DIR = Path(__file__).resolve().parents[1] / "model"
-MODEL_PATH = MODEL_DIR / "best_model.pth"
-CONFIG_PATH = MODEL_DIR / "config.json"
-RECORD_DIR = PROJECT_ROOT / "说明文档" / "训练记录"
+    torch.backends.cudnn.benchmark = True
 
 
-def is_better_model(current_auc, current_f1, reference_auc, reference_f1):
-    """来源：本项目自行编写；先比较官方主指标AUC，完全相同时再比较F1。"""
+def _cpu_state(model):
+    """来源：复用 submission3；复制参数到 CPU 保存独立模型状态。"""
 
-    if not math.isfinite(current_auc):
-        return False
-    if not math.isfinite(reference_auc):
-        return True
-    if current_auc > reference_auc and not math.isclose(
-        current_auc, reference_auc, rel_tol=0.0, abs_tol=1e-12
-    ):
-        return True
-    return math.isclose(
-        current_auc, reference_auc, rel_tol=0.0, abs_tol=1e-12
-    ) and current_f1 > reference_f1
+    return {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
 
 
-def calculate_pos_weight(train_dataset, device=DEVICE):
-    """来源：本项目自行编写；用平方根负正比温和补偿十类样本不均衡。"""
+def _save_checkpoint(checkpoint, model_path):
+    """来源：改写 submission2 的临时文件保存方式；一次原子替换统一 pth。"""
 
-    # 修改①：直接统计本次实际训练记录，不把验证集或测试集信息带入损失函数。
-    targets = torch.stack([
-        torch.as_tensor(record["labels"], dtype=torch.float32)
-        for record in train_dataset.records
-    ])
-    positive_count = targets.sum(dim=0)
-    negative_count = len(targets) - positive_count
-    if (positive_count <= 0).any() or (negative_count <= 0).any():
-        raise ValueError("训练集每个类别必须同时包含正样本和负样本。")
-
-    # 修改②：不用最高约33倍的完整负正比，平方根权重降低训练震荡风险。
-    return torch.sqrt(negative_count / positive_count).to(device)
+    model_path = Path(model_path)
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = model_path.with_name(model_path.name + ".tmp")
+    try:
+        torch.save(checkpoint, temporary)
+        temporary.replace(model_path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
-def save_checkpoint(model, config_data):
-    """来源：本项目自行编写；校验临时参数后成对替换模型与配置。"""
+def _positive_weights(train_dataset):
+    """来源：本项目自行编写；按官方多标签训练集估计稀有类别的损失权重。"""
 
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    model_temp_path = MODEL_PATH.with_name(MODEL_PATH.name + ".tmp")
-    config_temp_path = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
-    model_backup_path = MODEL_PATH.with_name(MODEL_PATH.name + ".backup")
-    config_backup_path = CONFIG_PATH.with_name(CONFIG_PATH.name + ".backup")
+    if hasattr(train_dataset, "records"):
+        labels = np.stack([record["labels"] for record in train_dataset.records])
+    else:                                      # 小型接口测试也使用同一计算
+        labels = np.stack([train_dataset[index][1].numpy() for index in range(len(train_dataset))])
+    positive = labels.sum(axis=0)
+    negative = len(labels) - positive
+    weights = np.clip(negative / np.maximum(positive, 1), 1.0, 10.0)
+    return torch.tensor(weights, dtype=torch.float32)
+
+
+def _train_one_epoch(model, dataloader, optimizer, criterion, device, name, epoch,
+                     epochs, output):
+    """来源：改写课堂 CNN todo3；一个模型训练恰好一轮并定时打印进度。"""
+
+    model.train()
+    total_loss = total_correct = total_labels = total_images = 0
+    start = time.monotonic()
+    reporter = ProgressReporter(
+        "训练 epoch %d/%d %s（图片）" % (epoch, epochs, name),
+        len(dataloader.dataset), output=output,
+    ).start()
+    try:
+        for images, labels, _subjects, _studies in dataloader:
+            images = images.to(device, non_blocking=device.type == "cuda")
+            labels = labels.to(device, non_blocking=device.type == "cuda")
+            optimizer.zero_grad(set_to_none=True)
+            logits = model(images)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+            total_loss += loss.item() * len(images)
+            total_correct += ((torch.sigmoid(logits) > 0.5) == (labels >= 0.5)).sum().item()
+            total_labels += labels.numel()
+            total_images += len(images)
+            reporter.update(total_images, "loss: %.5f, acc: %.4f" % (
+                total_loss / total_images, total_correct / total_labels
+            ))
+    finally:
+        reporter.stop()
+    return total_loss / total_images, total_correct / total_labels, time.monotonic() - start
+
+
+def _load_pth(path):
+    """来源：改写 submission3 权重读取；优先使用安全的 weights_only 模式。"""
 
     try:
-        torch.save(model.state_dict(), model_temp_path)
-        with config_temp_path.open("w", encoding="utf-8") as file:
-            json.dump(config_data, file, ensure_ascii=False, indent=2)
+        return torch.load(path, map_location="cpu", weights_only=True)
+    except TypeError:
+        return torch.load(path, map_location="cpu")
 
+
+def _load_legacy_member(archive_path, member, kind):
+    """来源：本版本新增；从三个旧模型的 ZIP 内直接读取配置或权重。"""
+
+    with zipfile.ZipFile(archive_path) as archive:
         try:
-            saved_state = torch.load(model_temp_path, map_location="cpu", weights_only=True)
-        except TypeError:                        # 兼容旧版 PyTorch，仅用于本地检查
-            saved_state = torch.load(model_temp_path, map_location="cpu")
-        if set(saved_state) != set(model.state_dict()):
-            raise RuntimeError("临时模型参数不完整，保留原有 best_model.pth。")
-
-        if model_backup_path.exists() or config_backup_path.exists():
-            raise RuntimeError("发现上次未清理的模型备份文件，请先检查 submission/model。")
-        model_backed_up = config_backed_up = False
-        model_installed = config_installed = False
-        try:
-            if MODEL_PATH.is_file():
-                MODEL_PATH.replace(model_backup_path)
-                model_backed_up = True
-            if CONFIG_PATH.is_file():
-                CONFIG_PATH.replace(config_backup_path)
-                config_backed_up = True
-            model_temp_path.replace(MODEL_PATH)
-            model_installed = True
-            config_temp_path.replace(CONFIG_PATH)
-            config_installed = True
-        except Exception:
-            if model_installed:
-                MODEL_PATH.unlink(missing_ok=True)
-            if config_installed:
-                CONFIG_PATH.unlink(missing_ok=True)
-            if model_backed_up:
-                model_backup_path.replace(MODEL_PATH)
-            if config_backed_up:
-                config_backup_path.replace(CONFIG_PATH)
-            raise
-        else:
-            model_backup_path.unlink(missing_ok=True)
-            config_backup_path.unlink(missing_ok=True)
-    finally:
-        model_temp_path.unlink(missing_ok=True)
-        config_temp_path.unlink(missing_ok=True)
+            data = archive.read(member)
+        except KeyError as error:
+            raise FileNotFoundError("旧模型归档缺少 %s" % member) from error
+    if kind == "json":
+        return json.loads(data.decode("utf-8"))
+    if kind == "pth":
+        return _load_pth(io.BytesIO(data))
+    raise ValueError("不支持的归档文件类型: %s" % kind)
 
 
-# todo 3. 模型训练。
-def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
-    """来源：改写课堂 CNN todo3；加入不均衡损失、调度、早停和历史模型保护。"""
+def _warm_start_models(models, logger):
+    """来源：本版本改写；从归档 ZIP 热启动四个旧模型，RegNet 随机初始化。"""
 
-    # 修改①：复用优化 ANN，固定随机数种子，方便比较每次参数调整。
-    torch.manual_seed(0)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(0)
+    if not ARCHIVE_PATH.is_file():
+        logger.write("未找到旧模型归档，前四个模型从随机参数开始: %s" % ARCHIVE_PATH)
+        logger.write("regnet_y_400mf 从随机参数开始，不加载外部预训练权重。")
+        return
+    config = _load_legacy_member(ARCHIVE_PATH, "submission/model/config.json", "json")
+    if config.get("architecture") != "cnn_v2" or int(config.get("image_size", -1)) != IMAGE_SIZE:
+        raise ValueError("旧 CNN 必须是 image_size=%d 的 cnn_v2。" % IMAGE_SIZE)
+    old_cnn = _load_legacy_member(ARCHIVE_PATH, "submission/model/best_model.pth", "pth")
+    models["cnn_v2"].backbone.load_state_dict(old_cnn, strict=True)
+    logger.write("热启动 cnn_v2: %s 内的 submission/model/best_model.pth" % ARCHIVE_PATH)
+    paper_names = MODEL_NAMES[1:4]
+    source = _load_legacy_member(ARCHIVE_PATH, "submission3/model/best_model.pth", "pth")
+    if int(source.get("image_size", -1)) != IMAGE_SIZE or tuple(source.get("models", {})) != paper_names:
+        raise ValueError("归档中 submission3 权重的模型顺序或图像尺寸不匹配。")
+    for name in paper_names:
+        models[name].load_state_dict(source["models"][name]["best_state_dict"], strict=True)
+        logger.write("热启动 %s: %s 内的 submission3/model/best_model.pth" % (name, ARCHIVE_PATH))
+    logger.write("regnet_y_400mf 从随机参数开始，不加载外部预训练权重。")
 
-    # 1. 创建数据加载器和优化后的 cnn_v2。
-    dataloader = DataLoader(
-        train_dataset,
-        batch_size=BATCH_SIZE,
-        shuffle=True,
-        num_workers=NUM_WORKERS,
-        persistent_workers=NUM_WORKERS > 0,
-        pin_memory=DEVICE.type == "cuda",
-    )
-    model = create_model(ARCHITECTURE, output_dim, DROPOUT).to(DEVICE)
 
-    # 2. 修改②：按训练集类别频率加权，避免稀有类别梯度长期被多数负样本压低。
-    pos_weight = calculate_pos_weight(train_dataset, DEVICE)
-    criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+def update_individual_best(entry, model, metrics, epoch):
+    """来源：改写 submission3 的逐模型 AUC 更新；只更改该模型的个人最佳。"""
 
-    # 3. 修改③：AdamW增加权重衰减；验证AUC停滞时自动降低学习率。
-    optimizer = optim.AdamW(
-        model.parameters(), lr=LEARNING_RATE, weight_decay=WEIGHT_DECAY
-    )
-    scheduler = optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode="max", factor=0.5, patience=2, min_lr=1e-6
-    )
-
-    # 4. 建立本次训练日志；每条终端输出同步保留到说明文档/训练记录。
-    logger = TrainingLogger(RECORD_DIR)
-    logger.write("胸部X光多标签分类训练开始")
-    logger.write("device: %s, architecture: %s" % (DEVICE, ARCHITECTURE))
-    logger.write(
-        "train_images: %d, valid_images: %d, batch_size: %d, batches_per_epoch: %d, "
-        "workers: %d, max_epochs: %d, lr: %s, early_stop: %d"
-        % (
-            len(train_dataset), len(valid_dataset), BATCH_SIZE, len(dataloader),
-            NUM_WORKERS, EPOCHS, LEARNING_RATE, EARLY_STOPPING_PATIENCE,
-        )
-    )
-    logger.write("pos_weight: %s" % [round(value, 4) for value in pos_weight.tolist()])
-    # 修改⑤：把十类阳性数量和多标签图片数量打印出来，直接证明分号后的标签没有丢失。
-    positive_counts = [
-        sum(int(record["labels"][index]) for record in train_dataset.records)
-        for index in range(output_dim)
-    ]
-    multi_label_count = sum(
-        int(sum(record["labels"]) > 1) for record in train_dataset.records
-    )
-    logger.write(
-        "训练集标签统计 | 多标签图片: %d | 各类阳性图片: %s"
-        % (
-            multi_label_count,
-            ", ".join(
-                "%d=%d" % (index + 1, count)
-                for index, count in enumerate(positive_counts)
-            ),
-        )
-    )
-    logger.write("训练记录: %s" % logger.path)
-    logger.write(
-        "参数更新规则: 加权BCEWithLogitsLoss -> loss.backward() -> 梯度裁剪 -> AdamW.step()；"
-        "验证集只负责评价，不参与反向传播。"
-    )
-    logger.write(
-        "模型更新规则: 先比较Study级Macro-AUC；AUC完全相同时再比较Macro-F1；"
-        "本轮没有超过磁盘中现有模型时绝不覆盖。"
-    )
-
-    # 5. 训练开始前验证磁盘中当前模型；没有旧模型时才验证随机初始化的新模型。
-    reference_epoch = 0
-    if MODEL_PATH.is_file() != CONFIG_PATH.is_file():
-        raise FileNotFoundError(
-            "best_model.pth 与 config.json 必须成对存在；请恢复缺失文件后再训练，"
-            "防止误覆盖仍然有效的历史模型。"
-        )
-    if MODEL_PATH.is_file() and CONFIG_PATH.is_file():
-        with CONFIG_PATH.open("r", encoding="utf-8") as file:
-            old_config = json.load(file)
-        old_architecture = str(old_config.get("architecture", "cnn_v1"))
-        old_model = create_model(
-            old_architecture,
-            output_dim,
-            float(old_config.get("dropout", 0.5)),
-        ).to(DEVICE)
-        try:
-            old_state = torch.load(MODEL_PATH, map_location=DEVICE, weights_only=True)
-        except TypeError:                        # 兼容旧版 PyTorch，仅用于本地检查
-            old_state = torch.load(MODEL_PATH, map_location=DEVICE)
-        old_model.load_state_dict(old_state)
-        logger.write("训练前验证当前已保存模型（%s）" % old_architecture)
-        reference_metrics = evaluate(
-            old_model, valid_dataset, BATCH_SIZE, DEVICE, THRESHOLD, logger.write
-        )
-        reference_epoch = int(old_config.get("best_epoch", 0))
-        del old_model
+    auc = float(metrics["macro_auc"])
+    improved = math.isfinite(auc) and auc > float(entry["best_auc"])
+    if improved:
+        entry["best_state_dict"] = _cpu_state(model)
+        entry["best_auc"] = auc
+        entry["best_f1"] = float(metrics["macro_f1"])
+        entry["best_epoch"] = int(epoch)
+        entry["no_improve"] = 0
     else:
-        logger.write("没有历史参数，训练前验证随机初始化 cnn_v2（epoch 0）")
-        reference_metrics = evaluate(
-            model, valid_dataset, BATCH_SIZE, DEVICE, THRESHOLD, logger.write
-        )
+        entry["no_improve"] = int(entry.get("no_improve", 0)) + 1
+    return improved
 
-    reference_auc = reference_metrics["macro_auc"]
-    reference_f1 = reference_metrics["calibrated_macro_f1"]
-    baseline_auc, baseline_f1 = reference_auc, reference_f1
-    baseline_f1_before_calibration = reference_metrics["macro_f1"]
-    logger.write(
-        "当前模型基线 | epoch=%d, val_loss=%.5f, val_acc=%.4f, auc=%.8f, f1=%.5f"
-        % (
-            reference_epoch,
-            reference_metrics["loss"],
-            reference_metrics["accuracy"],
-            reference_auc,
-            reference_f1,
-        )
+
+def update_ensemble_best(checkpoint, models, auc, epoch):
+    """来源：本版本新增；首个训练完成组合或 AUC 更优时保存五模型当前参数。"""
+
+    auc = float(auc)
+    first_trained = int(epoch) > 0 and int(checkpoint["ensemble_best_epoch"]) == 0
+    improved = math.isfinite(auc) and (
+        first_trained or auc > float(checkpoint["ensemble_best_auc"])
     )
+    if improved:
+        checkpoint["ensemble_best_states"] = {
+            name: _cpu_state(model) for name, model in models.items()
+        }
+        checkpoint["ensemble_best_auc"] = auc
+        checkpoint["ensemble_best_epoch"] = int(epoch)
+    return improved
 
-    # 6. 当前训练趋势与磁盘最佳模型分开记录，避免新结构尚未追平时被提前误判。
-    run_best_auc, run_best_f1, run_best_epoch = float("-inf"), float("-inf"), 0
-    no_improvement_count = 0
-    checkpoint_updated = False
-    finite_epoch_auc_found = False
-    completed_epochs = 0
 
-    for epoch_idx in range(EPOCHS):
-        # 6.1 记录总损失、标签判断数、正确数和开始时间。
-        total_loss, total_samples, total_labels, total_correct = 0.0, 0, 0, 0
-        start = time.time()
-        reporter = ProgressReporter(
-            "训练 epoch %d/%d（图片）" % (epoch_idx + 1, EPOCHS),
-            len(train_dataset),
-            output=logger.write,
-        ).start()
-
-        # 6.2 遍历数据加载器，完成课堂 CNN 的前向、反向和参数更新。
-        try:
-            for batch_idx, (x, y, _subject_ids, _study_ids) in enumerate(dataloader, start=1):
-                model.train()
-                x = x.to(DEVICE, non_blocking=DEVICE.type == "cuda")
-                y = y.to(DEVICE, non_blocking=DEVICE.type == "cuda")
-                y_pred = model(x)
-                loss = criterion(y_pred, y)
-
-                optimizer.zero_grad(set_to_none=True)
-                loss.backward()
-                # 修改④：只作梯度异常保险，不把梯度裁剪当作直接提分手段。
-                torch.nn.utils.clip_grad_norm_(model.parameters(), GRADIENT_CLIP_NORM)
-                optimizer.step()
-
-                prediction = torch.sigmoid(y_pred) >= THRESHOLD
-                total_correct += (prediction == (y >= 0.5)).sum().item()
-                total_loss += loss.item() * len(y)
-                total_samples += len(y)
-                total_labels += y.numel()
-                reporter.update(
-                    total_samples,
-                    "batch: %d/%d, loss: %.5f, acc: %.4f"
-                    % (
-                        batch_idx,
-                        len(dataloader),
-                        total_loss / total_samples,
-                        total_correct / total_labels,
-                    ),
-                )
-        finally:
-            reporter.stop()
-
-        # 6.3 每轮验证当前内存模型，主指标只使用 Study 级 Macro-AUC。
-        metrics = evaluate(
-            model, valid_dataset, BATCH_SIZE, DEVICE, THRESHOLD, logger.write
-        )
-        completed_epochs = epoch_idx + 1
-        current_auc = metrics["macro_auc"]
-        current_f1 = metrics["calibrated_macro_f1"]
-        finite_epoch_auc_found = finite_epoch_auc_found or math.isfinite(current_auc)
-        if math.isfinite(current_auc):
-            scheduler.step(current_auc)
-
-        # 6.4 当前训练连续5轮自身不改善才早停；不受旧模型分数高低干扰。
-        run_improved = is_better_model(
-            current_auc, current_f1, run_best_auc, run_best_f1
-        )
-        if run_improved:
-            run_best_auc, run_best_f1 = current_auc, current_f1
-            run_best_epoch = completed_epochs
-            no_improvement_count = 0
-        else:
-            no_improvement_count += 1
-
-        # 6.5 保存前保留参照数据，并明确打印是否覆盖及其唯一依据。
-        compared_epoch = reference_epoch
-        compared_metrics = reference_metrics.copy()
-        compared_auc, compared_f1 = reference_auc, reference_f1
-        global_improved = is_better_model(
-            current_auc, current_f1, reference_auc, reference_f1
-        )
-        if global_improved:
-            config_data = {
-                "architecture": ARCHITECTURE,
-                "label_names": LABEL_NAMES,
-                "category_ids": CATEGORY_IDS,
-                "image_size": IMAGE_SIZE,
-                "batch_size": BATCH_SIZE,
-                "num_workers": NUM_WORKERS,
-                "dropout": DROPOUT,
-                "threshold": THRESHOLD,
-                "calibration_thresholds": metrics["calibration_thresholds"],
-                "calibration_source": "official_valid_split",
-                "calibration_method": "piecewise_linear_threshold_to_0.5",
-                "aggregation": "mean",
-                "checkpoint_file": MODEL_PATH.name,
-                "submission_columns": [
-                    "Subject_id", "Study_id", "Predict_class", "Probability"
-                ],
-                "optimizer": "AdamW",
-                "learning_rate": LEARNING_RATE,
-                "weight_decay": WEIGHT_DECAY,
-                "gradient_clip_norm": GRADIENT_CLIP_NORM,
-                "early_stopping_patience": EARLY_STOPPING_PATIENCE,
-                "pos_weight": [float(value) for value in pos_weight.tolist()],
-                "best_epoch": completed_epochs,
-                "best_macro_auc": current_auc,
-                "best_macro_f1": current_f1,
-                "best_macro_f1_before_calibration": metrics["macro_f1"],
-                "baseline_macro_auc": baseline_auc if math.isfinite(baseline_auc) else None,
-                "baseline_macro_f1": baseline_f1,
-                "baseline_macro_f1_before_calibration": baseline_f1_before_calibration,
-                "selection_metric": "macro_auc_then_calibrated_macro_f1",
-                "saved_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            }
-            save_checkpoint(model, config_data)
-            reference_auc, reference_f1 = current_auc, current_f1
-            reference_epoch, reference_metrics = completed_epochs, metrics.copy()
-            checkpoint_updated = True
-
-        auc_change = (
-            current_auc - compared_auc
-            if math.isfinite(current_auc) and math.isfinite(compared_auc)
-            else float("nan")
-        )
-        logger.write(
-            "模型保存判断 | 本轮验证: val_loss=%.5f, val_acc=%.4f, auc=%.8f, f1=%.5f | "
-            "当前已保存模型: epoch=%d, val_loss=%.5f, val_acc=%.4f, auc=%.8f, f1=%.5f | "
-            "决定依据: Macro-AUC优先、相同时比较Macro-F1, AUC差值=%+.8f | 决定: %s"
-            % (
-                metrics["loss"], metrics["accuracy"], current_auc, current_f1,
-                compared_epoch, compared_metrics["loss"], compared_metrics["accuracy"],
-                compared_auc, compared_f1, auc_change,
-                "更新 best_model.pth" if global_improved else "不更新 best_model.pth",
-            )
-        )
-        logger.write(
-            "epoch: %d/%d, loss: %.5f, acc: %.4f, val_loss: %.5f, val_acc: %.4f, "
-            "auc: %.5f, f1: %.5f, lr: %.7f, time: %.2fs, run_best_epoch: %d, "
-            "early_stop: %d/%d%s"
-            % (
-                completed_epochs, EPOCHS, total_loss / total_samples,
-                total_correct / total_labels, metrics["loss"], metrics["accuracy"],
-                current_auc, current_f1, optimizer.param_groups[0]["lr"],
-                time.time() - start, run_best_epoch, no_improvement_count,
-                EARLY_STOPPING_PATIENCE,
-                "，已保存最佳模型" if global_improved else "",
-            )
-        )
-
-        if no_improvement_count >= EARLY_STOPPING_PATIENCE:
-            logger.write(
-                "提前停止：当前训练已连续%d轮未改善，训练轮数保持上限%d不变。"
-                % (EARLY_STOPPING_PATIENCE, EPOCHS)
-            )
-            break
-
-    # 7. 所有训练轮次都无法计算 AUC 时，不能作出可靠模型选择。
-    if not finite_epoch_auc_found:
-        raise RuntimeError("所有训练轮次都无法计算 Macro-AUC，请检查标签。")
-
-    if checkpoint_updated:
-        logger.write(
-            "训练完成，执行轮数: %d, 已保存模型epoch: %d, best_auc: %.8f, best_f1: %.5f"
-            % (completed_epochs, reference_epoch, reference_auc, reference_f1)
-        )
-        logger.write("模型参数: %s" % MODEL_PATH)
-    else:
-        logger.write(
-            "训练完成，执行轮数: %d；本次模型未超过原模型，原best_model.pth保持不变。"
-            % completed_epochs
-        )
+def _pack_validation(metrics):
+    """来源：本版本新增；缓存 Study 级验证概率以支持断点恢复和整组 AUC。"""
 
     return {
-        "best_epoch": reference_epoch,
-        "best_macro_auc": reference_auc,
-        "best_macro_f1": reference_f1,
-        "run_best_epoch": run_best_epoch,
-        "run_best_macro_auc": run_best_auc,
-        "completed_epochs": completed_epochs,
-        "checkpoint_updated": checkpoint_updated,
-        "model_path": MODEL_PATH,
-        "config_path": CONFIG_PATH,
-        "record_path": logger.path,
+        "subject_ids": list(metrics["subject_ids"]),
+        "study_ids": list(metrics["study_ids"]),
+        "labels": torch.from_numpy(np.asarray(metrics["labels"], dtype=np.float32)),
+        "probabilities": torch.from_numpy(np.asarray(metrics["probabilities"], dtype=np.float32)),
     }
 
 
-# 测试入口：只负责训练和官方验证，不写测试集答案。
+def _combined_metrics(validations):
+    """来源：本版本新增；按同一 Study 的五组独立概率计算三票 Macro-AUROC。"""
+
+    first = validations[MODEL_NAMES[0]]
+    probabilities = []
+    for name in MODEL_NAMES:
+        current = validations[name]
+        if current["subject_ids"] != first["subject_ids"] or current["study_ids"] != first["study_ids"]:
+            raise RuntimeError("五个模型的验证 Study 顺序不一致。")
+        if not torch.equal(current["labels"], first["labels"]):
+            raise RuntimeError("五个模型的验证标签不一致。")
+        probabilities.append(current["probabilities"].numpy())
+    return calculate_metrics(first["labels"].numpy(), majority_vote(probabilities))
+
+
+def train_models(train_dataset, valid_dataset, epochs=EPOCHS, batch_size=BATCH_SIZE,
+                 num_workers=NUM_WORKERS, model_path=MODEL_PATH, record_dir=RECORD_DIR,
+                 model_factory=None, device=None, warm_start=True):
+    """来源：改写 submission3 轮流训练；增加课堂 CNN、RegNet 和整组 AUC 更新。"""
+
+    device = device or DEVICE
+    model_factory = model_factory or ImageModel
+    model_path = Path(model_path)
+    logger = TrainingLogger(record_dir)
+    torch.manual_seed(0)
+    train_loader = DataLoader(
+        train_dataset, batch_size=batch_size, shuffle=True,
+        num_workers=num_workers, persistent_workers=num_workers > 0,
+        pin_memory=device.type == "cuda",
+    )
+    pos_weight = _positive_weights(train_dataset).to(device)
+    logger.write("五模型独立训练开始，device: %s, CUDA可用: %s, batch_size: %d" %
+                 (device, torch.cuda.is_available(), batch_size))
+    if device.type != "cuda":
+        logger.write("建议使用 GPU 训练；当前 CPU 会显著增加五模型训练时间。")
+    logger.write("训练顺序: %s；每个模型只与自己的最佳 AUC 比较。" % " -> ".join(MODEL_NAMES))
+    logger.write("正类权重: %s" % [round(float(value), 2) for value in pos_weight])
+
+    if model_path.is_file():
+        checkpoint = _load_pth(model_path)
+        if tuple(checkpoint.get("model_names", ())) != MODEL_NAMES:
+            raise ValueError("现有 PTH 的五模型顺序不匹配。")
+        if int(checkpoint.get("image_size", -1)) != IMAGE_SIZE:
+            raise ValueError("现有 PTH 的图像尺寸不匹配。")
+        logger.write("读取当前 submission 统一 PTH；Adam 动量不保存，续训时重新初始化。")
+    else:
+        checkpoint = None
+
+    models, optimizers = {}, {}
+    for index, name in enumerate(MODEL_NAMES):
+        torch.manual_seed(index + 1)
+        model = model_factory(name).to(device)
+        if checkpoint is not None:
+            model.load_state_dict(checkpoint["models"][name]["last_state_dict"], strict=True)
+        models[name] = model
+        optimizers[name] = torch.optim.Adam(model.parameters(), lr=LEARNING_RATE)
+
+    if checkpoint is None:
+        if warm_start:
+            _warm_start_models(models, logger)
+        else:
+            logger.write("测试模式：五个模型均从随机参数开始。")
+        checkpoint = {
+            "format_version": 1, "image_size": IMAGE_SIZE, "model_names": MODEL_NAMES,
+            "completed_round": 0, "next_model_index": 0, "models": {
+                name: {
+                    "best_state_dict": _cpu_state(models[name]),
+                    "last_state_dict": _cpu_state(models[name]),
+                    "best_auc": -1.0, "best_f1": float("nan"),
+                    "best_epoch": 0, "last_epoch": 0, "no_improve": 0,
+                } for name in MODEL_NAMES
+            },
+            "baseline_complete": False, "baseline_next_model_index": 0,
+            "baseline_validation": {},
+            "pending_validation": {}, "ensemble_best_auc": -1.0,
+            "ensemble_best_epoch": 0, "ensemble_best_states": {},
+        }
+    if not checkpoint.get("baseline_complete", True):
+        baseline = checkpoint["baseline_validation"]
+        for index, name in enumerate(MODEL_NAMES):
+            if index < checkpoint["baseline_next_model_index"]:
+                continue
+            logger.write("训练前基线验证: %s" % name)
+            metrics = evaluate(models[name], valid_dataset, batch_size, num_workers,
+                               device, logger.write)
+            entry = checkpoint["models"][name]
+            entry["best_auc"] = metrics["macro_auc"] if math.isfinite(metrics["macro_auc"]) else -1.0
+            entry["best_f1"] = metrics["macro_f1"]
+            baseline[name] = _pack_validation(metrics)
+            checkpoint["baseline_next_model_index"] = index + 1
+            _save_checkpoint(checkpoint, model_path)
+            logger.write("baseline %s: auc=%.8f, f1=%.5f, acc=%.4f" %
+                         (name, metrics["macro_auc"], metrics["macro_f1"], metrics["accuracy"]))
+        combined = _combined_metrics(baseline)
+        checkpoint["ensemble_best_auc"] = (
+            combined["macro_auc"] if math.isfinite(combined["macro_auc"]) else -1.0
+        )
+        checkpoint["ensemble_baseline_auc"] = checkpoint["ensemble_best_auc"]
+        checkpoint["ensemble_best_states"] = {
+            name: _cpu_state(models[name]) for name in MODEL_NAMES
+        }
+        checkpoint["baseline_complete"] = True
+        checkpoint["baseline_validation"] = {}
+        logger.write("组合基线 AUC=%.8f, F1=%.5f" %
+                     (combined["macro_auc"], combined["macro_f1"]))
+        _save_checkpoint(checkpoint, model_path)
+
+    criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    for epoch in range(int(checkpoint["completed_round"]) + 1, int(epochs) + 1):
+        validations = checkpoint["pending_validation"]
+        first_index = int(checkpoint["next_model_index"])
+        if first_index:
+            logger.write("恢复第 %d 轮，从第 %d 个模型继续。" % (epoch, first_index + 1))
+        for index, name in enumerate(MODEL_NAMES):
+            if index < first_index:
+                continue
+            entry = checkpoint["models"][name]
+            if entry["no_improve"] >= PATIENCE:
+                logger.write("epoch: %d/%d, model: %s, 已停止训练，仍进行完整验证" %
+                             (epoch, epochs, name))
+                train_loss = train_accuracy = float("nan")
+                elapsed = 0.0
+            else:
+                train_loss, train_accuracy, elapsed = _train_one_epoch(
+                    models[name], train_loader, optimizers[name], criterion,
+                    device, name, epoch, epochs, logger.write,
+                )
+                entry["last_epoch"] = epoch
+            metrics = evaluate(models[name], valid_dataset, batch_size, num_workers,
+                               device, logger.write)
+            old_auc = entry["best_auc"]
+            improved = update_individual_best(entry, models[name], metrics, epoch)
+            entry["last_state_dict"] = _cpu_state(models[name])
+            validations[name] = _pack_validation(metrics)
+            checkpoint["next_model_index"] = index + 1
+            _save_checkpoint(checkpoint, model_path)
+            logger.write("模型更新判断 %s | 本轮 AUC=%.8f | 自己的历史最佳 AUC=%.8f | %s" %
+                         (name, metrics["macro_auc"], old_auc, "更新" if improved else "保留"))
+            logger.write(
+                "epoch: %d/%d, model: %s, loss: %.5f, acc: %.4f, val_loss: %.5f, "
+                "val_acc: %.4f, auc: %.8f, f1: %.5f, time: %.2fs, best_epoch: %d"
+                % (epoch, epochs, name, train_loss, train_accuracy, metrics["loss"],
+                   metrics["accuracy"], metrics["macro_auc"], metrics["macro_f1"],
+                   elapsed, entry["best_epoch"])
+            )
+
+        combined = _combined_metrics(validations)
+        old_auc = checkpoint["ensemble_best_auc"]
+        first_trained = checkpoint["ensemble_best_epoch"] == 0
+        improved = update_ensemble_best(checkpoint, models, combined["macro_auc"], epoch)
+        decision = ("首轮可提交组合" if first_trained and improved else
+                    "五模型整组更新" if improved else "保留")
+        logger.write("组合更新判断 | 本轮 AUC=%.8f | 历史最佳 AUC=%.8f | %s" %
+                     (combined["macro_auc"], old_auc, decision))
+        logger.write("组合验证: epoch %d/%d, AUC=%.8f, F1=%.5f, acc=%.4f" %
+                     (epoch, epochs, combined["macro_auc"], combined["macro_f1"],
+                      combined["accuracy"]))
+        checkpoint["completed_round"] = epoch
+        checkpoint["next_model_index"] = 0
+        checkpoint["pending_validation"] = {}
+        _save_checkpoint(checkpoint, model_path)
+        logger.write("第 %d 轮五个模型处理完成，统一参数已保存: %s" % (epoch, model_path))
+        if all(checkpoint["models"][name]["no_improve"] >= PATIENCE for name in MODEL_NAMES):
+            logger.write("五个模型均连续 %d 轮未改善，提前停止。" % PATIENCE)
+            break
+    return {"model_path": model_path, "record_path": logger.path,
+            "completed_round": checkpoint["completed_round"]}
+
+
 if __name__ == "__main__":
+    print("推荐使用 GPU 训练；当前设备: %s, CUDA可用: %s" %
+          (DEVICE, torch.cuda.is_available()), flush=True)
     train_dataset, valid_dataset = create_dataset(
-        TRAIN_CSV,
-        VALID_CSV,
-        TRAIN_IMAGE_DIR,
-        VALID_IMAGE_DIR,
-        IMAGE_SIZE,
+        TRAIN_CSV, VALID_CSV, TRAIN_IMAGE_DIR, VALID_IMAGE_DIR, IMAGE_SIZE
     )
-    print(
-        "数据准备完成，训练图片: %d，验证图片: %d"
-        % (len(train_dataset), len(valid_dataset)),
-        flush=True,
-    )
-    train(train_dataset, valid_dataset, output_dim=CLASS_NUM)
+    print("数据准备完成，训练图片: %d，验证图片: %d" %
+          (len(train_dataset), len(valid_dataset)), flush=True)
+    train_models(train_dataset, valid_dataset)

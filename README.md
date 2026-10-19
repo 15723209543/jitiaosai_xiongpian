@@ -1,5 +1,7 @@
 # 2026 全国高校计算机能力挑战赛——人工智能赛道：胸部 X 光多标签分类
 
+> **当前版本说明（2026-10-19）：** 当前可运行的五模型项目位于 [`submission/`](submission/README.md)，从原 `submission4/` 更名而来。运行 `submission/code/train.py` 训练，运行 `submission/code/predict.py` 生成提交 CSV。旧 `submission/`、`submission2/`、`submission3/` 已归档为本地 `三个不用的模型.zip`，并作为 [GitHub Release 附件](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/archive-submissions-1-3-20261019) 按需下载；ZIP 被 Git 忽略，普通 clone/push 不传输它。下文是旧版课堂 CNN 的**历史记录**，其中的单模型配置、权重与指标不代表当前五模型版本；当前操作请以 [`submission/README.md`](submission/README.md) 为准。说明文档全部保留。
+
 面向 2026 年第八届全国高校计算机能力挑战赛人工智能赛道胸部 X 光多标签分类题的本地训练与提交工程。
 
 项目以课堂 CNN 案例 `day07/01_CNN案例_图像分类.py` 为主要代码模板，针对本届比赛的 `cxr_first` 数据结构、多标签任务和 `Study_id` 级提交规则进行适配。当前工程完成了数据读取、CNN 训练、验证集评估、最佳模型保存、测试集预测和 `submission.csv` 生成。
