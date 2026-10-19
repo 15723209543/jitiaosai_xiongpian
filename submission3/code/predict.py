@@ -87,7 +87,7 @@ def predict_model(model, dataset, batch_size, num_workers, device, output=print)
 
 
 def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, model_path=MODEL_PATH,
-            output_csv=OUTPUT_CSV, batch_size=32, num_workers=2, device=None):
+            output_csv=OUTPUT_CSV, batch_size=64, num_workers=2, device=None):
     """来源：本项目自行编写；读一个 pth 的三个独立模型并按两票规则写 CSV。"""
 
     device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")

@@ -4,9 +4,11 @@ import csv
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import torch
+from PIL import Image
 from torch import nn
 from torch.utils.data import Dataset
 
@@ -92,6 +94,41 @@ class Submission3Tests(unittest.TestCase):
             }}, model_path)
             with self.assertRaisesRegex(ValueError, "尚未各完成至少一轮"):
                 predict(model_path=model_path)
+
+    def test_predict_runs_three_separate_models_and_writes_ten_rows(self):
+        class TinyScoreModel(nn.Module):
+            def __init__(self, name):
+                super().__init__()
+                score = 2.0 if name != "efficientnet_b0" else -2.0
+                self.logits = nn.Parameter(torch.tensor([score] + [-2.0] * 9))
+
+            def forward(self, image):
+                return self.logits.expand(len(image), -1)
+
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1]) as directory:
+            root = Path(directory)
+            image_dir = root / "test"
+            image_path = image_dir / "subject_1" / "study_1" / "dicom_1.jpg"
+            image_path.parent.mkdir(parents=True)
+            Image.new("RGB", (32, 32), color="gray").save(image_path)
+            test_csv = root / "test.csv"
+            test_csv.write_text(
+                "Dicom_id,Subject_id,Study_id\ndicom_1,subject_1,study_1\n", encoding="utf-8"
+            )
+            model_path = root / "model.pth"
+            torch.save({"image_size": 32, "models": {
+                name: {"last_epoch": 1, "best_state_dict": TinyScoreModel(name).state_dict()}
+                for name in MODEL_NAMES
+            }}, model_path)
+            output_csv = root / "submission.csv"
+            with patch("predict.ImageModel", TinyScoreModel):
+                result = predict(test_csv, image_dir, model_path, output_csv,
+                                 batch_size=1, num_workers=0, device=torch.device("cpu"))
+            with output_csv.open(encoding="utf-8", newline="") as file:
+                rows = list(csv.DictReader(file))
+        self.assertEqual(result["row_count"], 10)
+        self.assertGreater(float(rows[0]["Probability"]), 0.5)
+        self.assertTrue(all(float(row["Probability"]) < 0.5 for row in rows[1:]))
 
 
 if __name__ == "__main__":
