@@ -87,7 +87,7 @@ def _train_one_epoch(model, dataloader, optimizer, criterion, device, name, epoc
             loss.backward()
             optimizer.step()
             total_loss += loss.item() * len(images)
-            total_correct += ((torch.sigmoid(logits) >= 0.5) == (labels >= 0.5)).sum().item()
+            total_correct += ((torch.sigmoid(logits) > 0.5) == (labels >= 0.5)).sum().item()
             total_labels += labels.numel()
             total_images += len(images)
             reporter.update(total_images, "loss: %.5f, acc: %.4f" % (

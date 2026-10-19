@@ -367,7 +367,7 @@ def calculate_metrics(labels, probabilities, threshold=0.5):
         valid_classes.append(index + 1)
 
     # 3. 逐类别计算 F1，再计算全部标签判断的准确率。
-    predictions = probabilities >= float(threshold)
+    predictions = probabilities > float(threshold)
     f1_values = []
     for index in range(labels.shape[1]):
         truth = labels[:, index] == 1

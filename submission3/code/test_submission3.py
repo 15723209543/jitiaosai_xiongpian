@@ -71,7 +71,9 @@ class Submission3Tests(unittest.TestCase):
         ], dtype=np.float32)
         result = majority_vote(probabilities)
         np.testing.assert_allclose(result, [[0.6, 0.2, 0.2]], atol=1e-6)
-        self.assertEqual((result >= 0.5).tolist(), [[True, False, False]])
+        self.assertEqual((result > 0.5).tolist(), [[True, False, False]])
+        boundary = majority_vote(np.array([[[0.5]], [[0.5]], [[0.9]]]))
+        self.assertFalse(bool(boundary[0, 0] > 0.5))
 
 
     def test_submission_keeps_ten_categories_even_when_vote_is_negative(self):
