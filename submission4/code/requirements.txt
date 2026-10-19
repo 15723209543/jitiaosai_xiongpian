@@ -1,0 +1,6 @@
+# 赛事 Python 3.12 / PyTorch 2.10.0 / torchvision 0.25.0 环境。
+torch==2.10.0
+torchvision==0.25.0
+numpy>=1.26,<3
+pandas>=2.2,<4
+Pillow>=10,<13
