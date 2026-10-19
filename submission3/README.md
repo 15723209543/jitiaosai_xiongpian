@@ -9,7 +9,7 @@ CVPR 和 ICML 均列于 [中国计算机学会人工智能方向 A 类会议目�
 | 模型 | 主会论文 | 本题选用原因 |
 | --- | --- | --- |
 | ResNet‑18 | [Deep Residual Learning for Image Recognition，CVPR 2016](https://openaccess.thecvf.com/content_cvpr_2016/html/He_Deep_Residual_Learning_CVPR_2016_paper.html) | 残差连接，已有胸片项目结构基础，参数量适中 |
-| DenseNet‑121 | [Densely Connected Convolutional Networks，CVPR 2017](https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf) | 密集特征复用，和残差网络结构不同 |
+| DenseNet 轻量配置 | [Densely Connected Convolutional Networks，CVPR 2017](https://openaccess.thecvf.com/content_cvpr_2017/papers/Huang_Densely_Connected_Convolutional_CVPR_2017_paper.pdf) | 保留密集特征复用，把密集块层数设为 `(4,8,12,8)`、增长率设为 16，以降低纯 CPU 训练耗时 |
 | EfficientNet‑B0 | [EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks，ICML 2019](https://proceedings.mlr.press/v97/tan19a.html) | 小型高效网络，在有限资源下提供第三种结构 |
 
 三个模型的参数互不共享，分别使用 Adam 优化器。每一轮按表中的顺序，各训练一轮、验证一轮；各自只跟自己的历史最佳 Study 级 Macro‑AUC 比较。连续 5 轮未改善的模型单独提前停止。`train.py` 不写测试答案。

@@ -54,7 +54,7 @@ class Submission3Tests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
     def test_three_paper_backbones_produce_independent_ten_logits(self):
-        self.assertEqual(MODEL_NAMES, ("resnet18", "densenet121", "efficientnet_b0"))
+        self.assertEqual(MODEL_NAMES, ("resnet18", "densenet_lite", "efficientnet_b0"))
         models = [ImageModel(name) for name in MODEL_NAMES]
         self.assertEqual(len({id(model) for model in models}), 3)
         with torch.inference_mode():

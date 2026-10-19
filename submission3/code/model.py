@@ -3,13 +3,13 @@
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset
-from torchvision.models import densenet121, efficientnet_b0, resnet18
+from torchvision.models import DenseNet, efficientnet_b0, resnet18
 from torchvision.transforms import Compose, Normalize, Resize, ToTensor
 
 from utils import CLASS_NUM, load_records, read_image
 
 
-MODEL_NAMES = ("resnet18", "densenet121", "efficientnet_b0")
+MODEL_NAMES = ("resnet18", "densenet_lite", "efficientnet_b0")
 
 
 class ImageDataset(Dataset):
@@ -68,8 +68,9 @@ class ImageModel(nn.Module):
             backbone.fc = nn.Sequential(
                 nn.Dropout(dropout), nn.Linear(backbone.fc.in_features, output_dim)
             )
-        elif name == "densenet121":
-            backbone = densenet121(weights=None)
+        elif name == "densenet_lite":
+            # 修改：保留 DenseNet 密集连接，缩短四个密集块并将增长率降至16，以适配纯 CPU 训练。
+            backbone = DenseNet(growth_rate=16, block_config=(4, 8, 12, 8), num_init_features=32)
             backbone.classifier = nn.Sequential(
                 nn.Dropout(dropout), nn.Linear(backbone.classifier.in_features, output_dim)
             )
