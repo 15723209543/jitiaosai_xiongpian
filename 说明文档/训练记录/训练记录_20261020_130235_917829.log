@@ -1,0 +1,459 @@
+五模型独立训练开始，device: cuda, CUDA可用: True, batch_size: 64
+训练顺序: cnn_v2 -> resnet18 -> densenet_lite -> efficientnet_b0 -> regnet_y_400mf；每个模型只与自己的最佳 AUC 比较。
+正类权重: [10.0, 10.0, 10.0, 10.0, 8.42, 4.43, 4.37, 3.53, 3.57, 1.4]
+读取当前 submission 统一 PTH；Adam 动量不保存，续训时重新初始化。
+恢复第 3 轮，从第 4 个模型继续。
+训练 epoch 3/30 efficientnet_b0（图片） 开始，进度: 0/30344
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 0/30344, time: 20.02s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 2688/30344, loss: 0.85006, acc: 0.7476, time: 40.03s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 5184/30344, loss: 0.84432, acc: 0.7359, time: 60.05s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 7744/30344, loss: 0.84533, acc: 0.7378, time: 80.05s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 10432/30344, loss: 0.84256, acc: 0.7406, time: 100.05s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 12992/30344, loss: 0.84440, acc: 0.7439, time: 120.05s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 15424/30344, loss: 0.84945, acc: 0.7402, time: 140.06s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 17984/30344, loss: 0.84903, acc: 0.7398, time: 160.08s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 20544/30344, loss: 0.85139, acc: 0.7384, time: 180.08s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 23104/30344, loss: 0.85264, acc: 0.7372, time: 200.09s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 25664/30344, loss: 0.85311, acc: 0.7366, time: 220.11s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 28224/30344, loss: 0.85505, acc: 0.7366, time: 240.11s
+训练 epoch 3/30 efficientnet_b0（图片） 进行中，进度: 30336/30344, loss: 0.85663, acc: 0.7355, time: 260.12s
+验证（图片） 开始，进度: 0/1422
+验证（图片） 进行中，进度: 1408/1422, time: 20.02s
+模型更新判断 efficientnet_b0 | 本轮 AUC=0.70781783 | 自己的历史最佳 AUC=0.70048411 | 更新
+epoch: 3/30, model: efficientnet_b0, loss: 0.85664, acc: 0.7355, val_loss: 0.52265, val_acc: 0.6764, auc: 0.70781783, f1: 0.34656, time: 264.50s, best_epoch: 3
+训练 epoch 3/30 regnet_y_400mf（图片） 开始，进度: 0/30344
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 1344/30344, loss: 0.90757, acc: 0.7182, time: 20.00s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 4032/30344, loss: 0.90758, acc: 0.7213, time: 40.00s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 6592/30344, loss: 0.90030, acc: 0.7221, time: 60.02s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 9216/30344, loss: 0.90417, acc: 0.7223, time: 80.03s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 11840/30344, loss: 0.90562, acc: 0.7189, time: 100.03s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 14528/30344, loss: 0.91130, acc: 0.7184, time: 120.03s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 17216/30344, loss: 0.90936, acc: 0.7195, time: 140.03s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 19776/30344, loss: 0.90437, acc: 0.7209, time: 160.05s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 22336/30344, loss: 0.90356, acc: 0.7207, time: 180.05s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 24896/30344, loss: 0.89971, acc: 0.7226, time: 200.06s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 27456/30344, loss: 0.89982, acc: 0.7218, time: 220.06s
+训练 epoch 3/30 regnet_y_400mf（图片） 进行中，进度: 29888/30344, loss: 0.89808, acc: 0.7226, time: 240.08s
+验证（图片） 开始，进度: 0/1422
+验证（图片） 进行中，进度: 640/1422, time: 20.02s
+模型更新判断 regnet_y_400mf | 本轮 AUC=0.69838192 | 自己的历史最佳 AUC=0.68378731 | 更新
+epoch: 3/30, model: regnet_y_400mf, loss: 0.89758, acc: 0.7229, val_loss: 0.50638, val_acc: 0.7310, auc: 0.69838192, f1: 0.32968, time: 252.39s, best_epoch: 3
+组合更新判断 | 本轮 AUC=0.72586307 | 历史最佳 AUC=0.71816007 | 五模型整组更新
+组合验证: epoch 3/30, AUC=0.72586307, F1=0.35866, acc=0.7126
+第 3 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+训练 epoch 4/30 cnn_v2（图片） 开始，进度: 0/30344
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 2560/30344, loss: 0.84467, acc: 0.7391, time: 20.02s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 5248/30344, loss: 0.84430, acc: 0.7402, time: 40.17s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 7936/30344, loss: 0.84165, acc: 0.7417, time: 60.17s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 10624/30344, loss: 0.83839, acc: 0.7444, time: 80.19s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 13312/30344, loss: 0.84070, acc: 0.7458, time: 100.19s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 15872/30344, loss: 0.84254, acc: 0.7459, time: 120.19s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 18560/30344, loss: 0.84315, acc: 0.7461, time: 140.19s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 21120/30344, loss: 0.84572, acc: 0.7444, time: 160.20s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 22784/30344, loss: 0.84621, acc: 0.7433, time: 180.22s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 25088/30344, loss: 0.84646, acc: 0.7431, time: 200.24s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 27648/30344, loss: 0.84618, acc: 0.7421, time: 220.24s
+训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 30208/30344, loss: 0.84824, acc: 0.7405, time: 240.25s
+验证（图片） 开始，进度: 0/1422
+验证（图片） 进行中，进度: 1408/1422, time: 20.02s
+模型更新判断 cnn_v2 | 本轮 AUC=0.71471413 | 自己的历史最佳 AUC=0.71288518 | 更新
+epoch: 4/30, model: cnn_v2, loss: 0.84856, acc: 0.7404, val_loss: 0.54777, val_acc: 0.6556, auc: 0.71471413, f1: 0.35288, time: 241.05s, best_epoch: 4
+训练 epoch 4/30 resnet18（图片） 开始，进度: 0/30344
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 2624/30344, loss: 0.80379, acc: 0.7639, time: 20.00s
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 5376/30344, loss: 0.79825, acc: 0.7550, time: 40.01s
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 8064/30344, loss: 0.79858, acc: 0.7536, time: 60.03s
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 10752/30344, loss: 0.79846, acc: 0.7538, time: 80.05s
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 13440/30344, loss: 0.80603, acc: 0.7527, time: 100.05s
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 15936/30344, loss: 0.80826, acc: 0.7515, time: 120.05s
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 18432/30344, loss: 0.80665, acc: 0.7513, time: 140.05s
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 20736/30344, loss: 0.80673, acc: 0.7508, time: 160.05s
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 23040/30344, loss: 0.80569, acc: 0.7502, time: 180.06s
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 25728/30344, loss: 0.80466, acc: 0.7505, time: 200.06s
+训练 epoch 4/30 resnet18（图片） 进行中，进度: 28416/30344, loss: 0.80429, acc: 0.7516, time: 220.06s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 resnet18 | 本轮 AUC=0.73019442 | 自己的历史最佳 AUC=0.73501071 | 保留
+epoch: 4/30, model: resnet18, loss: 0.80464, acc: 0.7520, val_loss: 0.53361, val_acc: 0.6831, auc: 0.73019442, f1: 0.35902, time: 234.22s, best_epoch: 3
+训练 epoch 4/30 densenet_lite（图片） 开始，进度: 0/30344
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 2368/30344, loss: 0.81183, acc: 0.7531, time: 20.02s
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 4928/30344, loss: 0.80998, acc: 0.7580, time: 40.02s
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 7424/30344, loss: 0.80738, acc: 0.7565, time: 60.03s
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 9856/30344, loss: 0.80859, acc: 0.7554, time: 80.03s
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 12544/30344, loss: 0.81185, acc: 0.7548, time: 100.03s
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 15232/30344, loss: 0.81387, acc: 0.7536, time: 120.05s
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 18048/30344, loss: 0.81495, acc: 0.7519, time: 140.05s
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 20736/30344, loss: 0.81486, acc: 0.7509, time: 160.05s
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 23424/30344, loss: 0.81026, acc: 0.7523, time: 180.06s
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 25856/30344, loss: 0.80940, acc: 0.7536, time: 200.06s
+训练 epoch 4/30 densenet_lite（图片） 进行中，进度: 28544/30344, loss: 0.80991, acc: 0.7533, time: 220.08s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 densenet_lite | 本轮 AUC=0.74480092 | 自己的历史最佳 AUC=0.73009241 | 更新
+epoch: 4/30, model: densenet_lite, loss: 0.80880, acc: 0.7538, val_loss: 0.47251, val_acc: 0.7336, auc: 0.74480092, f1: 0.37283, time: 234.16s, best_epoch: 4
+训练 epoch 4/30 efficientnet_b0（图片） 开始，进度: 0/30344
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 2560/30344, loss: 0.84930, acc: 0.7262, time: 20.02s
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 4992/30344, loss: 0.83616, acc: 0.7281, time: 40.02s
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 7552/30344, loss: 0.84014, acc: 0.7255, time: 60.03s
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 10112/30344, loss: 0.83759, acc: 0.7303, time: 80.03s
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 12672/30344, loss: 0.83491, acc: 0.7325, time: 100.05s
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 15232/30344, loss: 0.83265, acc: 0.7356, time: 120.06s
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 17792/30344, loss: 0.83230, acc: 0.7375, time: 140.08s
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 20288/30344, loss: 0.83110, acc: 0.7380, time: 160.08s
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 22848/30344, loss: 0.83158, acc: 0.7388, time: 180.08s
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 25472/30344, loss: 0.83164, acc: 0.7383, time: 200.08s
+训练 epoch 4/30 efficientnet_b0（图片） 进行中，进度: 28032/30344, loss: 0.83213, acc: 0.7375, time: 220.09s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 efficientnet_b0 | 本轮 AUC=0.71070175 | 自己的历史最佳 AUC=0.70781783 | 更新
+epoch: 4/30, model: efficientnet_b0, loss: 0.83145, acc: 0.7368, val_loss: 0.48968, val_acc: 0.7008, auc: 0.71070175, f1: 0.35771, time: 238.11s, best_epoch: 4
+训练 epoch 4/30 regnet_y_400mf（图片） 开始，进度: 0/30344
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 2560/30344, loss: 0.88179, acc: 0.7182, time: 20.02s
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 4992/30344, loss: 0.88349, acc: 0.7190, time: 40.02s
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 7552/30344, loss: 0.88218, acc: 0.7191, time: 60.02s
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 9984/30344, loss: 0.87422, acc: 0.7238, time: 80.02s
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 12672/30344, loss: 0.87193, acc: 0.7267, time: 100.03s
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 15360/30344, loss: 0.87643, acc: 0.7254, time: 120.05s
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 18048/30344, loss: 0.87438, acc: 0.7263, time: 140.05s
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 20544/30344, loss: 0.87466, acc: 0.7272, time: 160.06s
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 23168/30344, loss: 0.87593, acc: 0.7267, time: 180.06s
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 25728/30344, loss: 0.87510, acc: 0.7265, time: 200.06s
+训练 epoch 4/30 regnet_y_400mf（图片） 进行中，进度: 28160/30344, loss: 0.87602, acc: 0.7278, time: 220.08s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 regnet_y_400mf | 本轮 AUC=0.70870178 | 自己的历史最佳 AUC=0.69838192 | 更新
+epoch: 4/30, model: regnet_y_400mf, loss: 0.87491, acc: 0.7273, val_loss: 0.53038, val_acc: 0.7150, auc: 0.70870178, f1: 0.32659, time: 236.81s, best_epoch: 4
+组合更新判断 | 本轮 AUC=0.73563930 | 历史最佳 AUC=0.72586307 | 五模型整组更新
+组合验证: epoch 4/30, AUC=0.73563930, F1=0.36530, acc=0.7038
+第 4 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+训练 epoch 5/30 cnn_v2（图片） 开始，进度: 0/30344
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 2688/30344, loss: 0.84422, acc: 0.7334, time: 20.02s
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 5376/30344, loss: 0.82818, acc: 0.7474, time: 40.02s
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 8064/30344, loss: 0.83390, acc: 0.7467, time: 60.03s
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 10752/30344, loss: 0.83963, acc: 0.7431, time: 80.03s
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 13376/30344, loss: 0.84216, acc: 0.7439, time: 100.05s
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 15936/30344, loss: 0.84152, acc: 0.7431, time: 120.06s
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 18496/30344, loss: 0.84078, acc: 0.7435, time: 140.06s
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 21248/30344, loss: 0.84187, acc: 0.7420, time: 160.08s
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 24000/30344, loss: 0.84087, acc: 0.7420, time: 180.08s
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 26688/30344, loss: 0.84000, acc: 0.7414, time: 200.09s
+训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 29248/30344, loss: 0.84004, acc: 0.7412, time: 220.11s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 cnn_v2 | 本轮 AUC=0.71126980 | 自己的历史最佳 AUC=0.71471413 | 保留
+epoch: 5/30, model: cnn_v2, loss: 0.83956, acc: 0.7413, val_loss: 0.48552, val_acc: 0.7225, auc: 0.71126980, f1: 0.34267, time: 228.14s, best_epoch: 4
+训练 epoch 5/30 resnet18（图片） 开始，进度: 0/30344
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 2432/30344, loss: 0.77847, acc: 0.7588, time: 20.00s
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 4992/30344, loss: 0.78450, acc: 0.7549, time: 40.00s
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 7680/30344, loss: 0.76785, acc: 0.7602, time: 60.00s
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 10368/30344, loss: 0.77447, acc: 0.7589, time: 80.02s
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 13056/30344, loss: 0.77405, acc: 0.7600, time: 100.02s
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 15744/30344, loss: 0.76997, acc: 0.7614, time: 120.03s
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 18240/30344, loss: 0.76943, acc: 0.7621, time: 140.05s
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 20736/30344, loss: 0.77090, acc: 0.7611, time: 160.05s
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 23296/30344, loss: 0.77204, acc: 0.7604, time: 180.05s
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 25856/30344, loss: 0.77000, acc: 0.7610, time: 200.06s
+训练 epoch 5/30 resnet18（图片） 进行中，进度: 28416/30344, loss: 0.77121, acc: 0.7604, time: 220.06s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 resnet18 | 本轮 AUC=0.73646166 | 自己的历史最佳 AUC=0.73501071 | 更新
+epoch: 5/30, model: resnet18, loss: 0.77010, acc: 0.7606, val_loss: 0.51013, val_acc: 0.7065, auc: 0.73646166, f1: 0.36700, time: 233.64s, best_epoch: 5
+训练 epoch 5/30 densenet_lite（图片） 开始，进度: 0/30344
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 2560/30344, loss: 0.79636, acc: 0.7604, time: 20.00s
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 5248/30344, loss: 0.78792, acc: 0.7598, time: 40.02s
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 7808/30344, loss: 0.78356, acc: 0.7588, time: 60.03s
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 10368/30344, loss: 0.78806, acc: 0.7569, time: 80.03s
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 12864/30344, loss: 0.78746, acc: 0.7570, time: 100.05s
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 15424/30344, loss: 0.79233, acc: 0.7561, time: 120.05s
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 18048/30344, loss: 0.79438, acc: 0.7556, time: 140.06s
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 20800/30344, loss: 0.79814, acc: 0.7560, time: 160.06s
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 23488/30344, loss: 0.79655, acc: 0.7553, time: 180.08s
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 26176/30344, loss: 0.79473, acc: 0.7568, time: 200.08s
+训练 epoch 5/30 densenet_lite（图片） 进行中，进度: 28736/30344, loss: 0.79420, acc: 0.7576, time: 220.08s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 densenet_lite | 本轮 AUC=0.74425214 | 自己的历史最佳 AUC=0.74480092 | 保留
+epoch: 5/30, model: densenet_lite, loss: 0.79351, acc: 0.7581, val_loss: 0.54106, val_acc: 0.6886, auc: 0.74425214, f1: 0.35651, time: 232.64s, best_epoch: 4
+训练 epoch 5/30 efficientnet_b0（图片） 开始，进度: 0/30344
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 2432/30344, loss: 0.80936, acc: 0.7475, time: 20.00s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 4992/30344, loss: 0.79809, acc: 0.7436, time: 40.00s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 7552/30344, loss: 0.80060, acc: 0.7430, time: 60.01s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 10112/30344, loss: 0.80262, acc: 0.7418, time: 80.03s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 12672/30344, loss: 0.80478, acc: 0.7413, time: 100.03s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 15232/30344, loss: 0.80401, acc: 0.7420, time: 120.05s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 17664/30344, loss: 0.80524, acc: 0.7420, time: 140.05s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 20096/30344, loss: 0.80586, acc: 0.7414, time: 160.06s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 22400/30344, loss: 0.80582, acc: 0.7428, time: 180.06s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 24832/30344, loss: 0.80520, acc: 0.7453, time: 200.08s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 27392/30344, loss: 0.80631, acc: 0.7445, time: 220.09s
+训练 epoch 5/30 efficientnet_b0（图片） 进行中，进度: 29952/30344, loss: 0.80626, acc: 0.7450, time: 240.11s
+验证（图片） 开始，进度: 0/1422
+验证（图片） 进行中，进度: 896/1422, time: 20.02s
+模型更新判断 efficientnet_b0 | 本轮 AUC=0.70460599 | 自己的历史最佳 AUC=0.71070175 | 保留
+epoch: 5/30, model: efficientnet_b0, loss: 0.80567, acc: 0.7452, val_loss: 0.47071, val_acc: 0.7480, auc: 0.70460599, f1: 0.35607, time: 244.81s, best_epoch: 4
+训练 epoch 5/30 regnet_y_400mf（图片） 开始，进度: 0/30344
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 2560/30344, loss: 0.83985, acc: 0.7433, time: 20.02s
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 5056/30344, loss: 0.85139, acc: 0.7397, time: 40.02s
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 7552/30344, loss: 0.84370, acc: 0.7405, time: 60.03s
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 10112/30344, loss: 0.84389, acc: 0.7390, time: 80.03s
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 12544/30344, loss: 0.84467, acc: 0.7388, time: 100.05s
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 15232/30344, loss: 0.84428, acc: 0.7377, time: 120.05s
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 17920/30344, loss: 0.84841, acc: 0.7342, time: 140.06s
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 20480/30344, loss: 0.85069, acc: 0.7333, time: 160.08s
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 22976/30344, loss: 0.85050, acc: 0.7338, time: 180.08s
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 25536/30344, loss: 0.85439, acc: 0.7324, time: 200.08s
+训练 epoch 5/30 regnet_y_400mf（图片） 进行中，进度: 28032/30344, loss: 0.85467, acc: 0.7312, time: 220.09s
+验证（图片） 开始，进度: 0/1422
+验证（图片） 进行中，进度: 1280/1422, time: 20.00s
+模型更新判断 regnet_y_400mf | 本轮 AUC=0.71545120 | 自己的历史最佳 AUC=0.70870178 | 更新
+epoch: 5/30, model: regnet_y_400mf, loss: 0.85389, acc: 0.7320, val_loss: 0.48324, val_acc: 0.7220, auc: 0.71545120, f1: 0.34161, time: 237.92s, best_epoch: 5
+组合更新判断 | 本轮 AUC=0.73378943 | 历史最佳 AUC=0.73563930 | 保留
+组合验证: epoch 5/30, AUC=0.73378943, F1=0.35724, acc=0.7265
+第 5 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+训练 epoch 6/30 cnn_v2（图片） 开始，进度: 0/30344
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 2560/30344, loss: 0.81232, acc: 0.7566, time: 20.02s
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 5248/30344, loss: 0.82881, acc: 0.7485, time: 40.03s
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 8000/30344, loss: 0.83599, acc: 0.7435, time: 60.05s
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 10624/30344, loss: 0.83831, acc: 0.7412, time: 80.05s
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 13312/30344, loss: 0.83915, acc: 0.7420, time: 100.06s
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 16000/30344, loss: 0.83761, acc: 0.7415, time: 120.06s
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 18560/30344, loss: 0.83829, acc: 0.7414, time: 140.08s
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 21120/30344, loss: 0.83908, acc: 0.7412, time: 160.08s
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 23040/30344, loss: 0.83812, acc: 0.7412, time: 180.09s
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 25728/30344, loss: 0.83869, acc: 0.7410, time: 200.11s
+训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 28416/30344, loss: 0.83873, acc: 0.7415, time: 220.11s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 cnn_v2 | 本轮 AUC=0.71668647 | 自己的历史最佳 AUC=0.71471413 | 更新
+epoch: 6/30, model: cnn_v2, loss: 0.83623, acc: 0.7425, val_loss: 0.57224, val_acc: 0.6400, auc: 0.71668647, f1: 0.34374, time: 235.17s, best_epoch: 6
+训练 epoch 6/30 resnet18（图片） 开始，进度: 0/30344
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 2432/30344, loss: 0.70549, acc: 0.7745, time: 20.01s
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 4864/30344, loss: 0.70096, acc: 0.7806, time: 40.01s
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 7424/30344, loss: 0.71092, acc: 0.7773, time: 60.01s
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 10112/30344, loss: 0.71519, acc: 0.7766, time: 80.03s
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 12800/30344, loss: 0.71859, acc: 0.7750, time: 100.03s
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 15552/30344, loss: 0.72484, acc: 0.7730, time: 120.05s
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 18304/30344, loss: 0.72480, acc: 0.7722, time: 140.05s
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 20672/30344, loss: 0.72431, acc: 0.7722, time: 160.06s
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 23232/30344, loss: 0.72438, acc: 0.7715, time: 180.08s
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 25792/30344, loss: 0.72379, acc: 0.7715, time: 200.09s
+训练 epoch 6/30 resnet18（图片） 进行中，进度: 28352/30344, loss: 0.72381, acc: 0.7714, time: 220.11s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 resnet18 | 本轮 AUC=0.71981144 | 自己的历史最佳 AUC=0.73646166 | 保留
+epoch: 6/30, model: resnet18, loss: 0.72530, acc: 0.7710, val_loss: 0.50113, val_acc: 0.7077, auc: 0.71981144, f1: 0.35757, time: 235.51s, best_epoch: 5
+训练 epoch 6/30 densenet_lite（图片） 开始，进度: 0/30344
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 2560/30344, loss: 0.76788, acc: 0.7680, time: 20.00s
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 5248/30344, loss: 0.76875, acc: 0.7660, time: 40.00s
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 7808/30344, loss: 0.77287, acc: 0.7630, time: 60.02s
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 10368/30344, loss: 0.77526, acc: 0.7628, time: 80.02s
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 12928/30344, loss: 0.77096, acc: 0.7623, time: 100.03s
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 15488/30344, loss: 0.77433, acc: 0.7617, time: 120.03s
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 18048/30344, loss: 0.77245, acc: 0.7626, time: 140.05s
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 20800/30344, loss: 0.77367, acc: 0.7628, time: 160.06s
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 23488/30344, loss: 0.77553, acc: 0.7626, time: 180.06s
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 26176/30344, loss: 0.77892, acc: 0.7624, time: 200.08s
+训练 epoch 6/30 densenet_lite（图片） 进行中，进度: 28864/30344, loss: 0.77865, acc: 0.7615, time: 220.08s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 densenet_lite | 本轮 AUC=0.73510044 | 自己的历史最佳 AUC=0.74480092 | 保留
+epoch: 6/30, model: densenet_lite, loss: 0.77972, acc: 0.7611, val_loss: 0.53271, val_acc: 0.7172, auc: 0.73510044, f1: 0.36198, time: 232.03s, best_epoch: 4
+训练 epoch 6/30 efficientnet_b0（图片） 开始，进度: 0/30344
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 2560/30344, loss: 0.74556, acc: 0.7567, time: 20.02s
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 5056/30344, loss: 0.75824, acc: 0.7487, time: 40.02s
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 7552/30344, loss: 0.75852, acc: 0.7498, time: 60.03s
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 10112/30344, loss: 0.75579, acc: 0.7535, time: 80.03s
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 12608/30344, loss: 0.75972, acc: 0.7530, time: 100.05s
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 15104/30344, loss: 0.76197, acc: 0.7518, time: 120.06s
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 17664/30344, loss: 0.76521, acc: 0.7512, time: 140.06s
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 20224/30344, loss: 0.76848, acc: 0.7498, time: 160.08s
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 22784/30344, loss: 0.77079, acc: 0.7486, time: 180.08s
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 25280/30344, loss: 0.77093, acc: 0.7486, time: 200.09s
+训练 epoch 6/30 efficientnet_b0（图片） 进行中，进度: 27776/30344, loss: 0.77324, acc: 0.7479, time: 220.09s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 efficientnet_b0 | 本轮 AUC=0.71452315 | 自己的历史最佳 AUC=0.71070175 | 更新
+epoch: 6/30, model: efficientnet_b0, loss: 0.77521, acc: 0.7472, val_loss: 0.49530, val_acc: 0.7062, auc: 0.71452315, f1: 0.36068, time: 239.02s, best_epoch: 6
+训练 epoch 6/30 regnet_y_400mf（图片） 开始，进度: 0/30344
+训练 epoch 6/30 regnet_y_400mf（图片） 进行中，进度: 2944/30344, loss: 0.84187, acc: 0.7324, time: 20.00s
+训练 epoch 6/30 regnet_y_400mf（图片） 进行中，进度: 5824/30344, loss: 0.83742, acc: 0.7339, time: 40.01s
+训练 epoch 6/30 regnet_y_400mf（图片） 进行中，进度: 8448/30344, loss: 0.84231, acc: 0.7345, time: 60.01s
+训练 epoch 6/30 regnet_y_400mf（图片） 进行中，进度: 11264/30344, loss: 0.84245, acc: 0.7321, time: 80.01s
+训练 epoch 6/30 regnet_y_400mf（图片） 进行中，进度: 14080/30344, loss: 0.84155, acc: 0.7336, time: 100.01s
+训练 epoch 6/30 regnet_y_400mf（图片） 进行中，进度: 16832/30344, loss: 0.84091, acc: 0.7342, time: 120.03s
+训练 epoch 6/30 regnet_y_400mf（图片） 进行中，进度: 19584/30344, loss: 0.84244, acc: 0.7325, time: 140.05s
+训练 epoch 6/30 regnet_y_400mf（图片） 进行中，进度: 22400/30344, loss: 0.84260, acc: 0.7329, time: 160.05s
+训练 epoch 6/30 regnet_y_400mf（图片） 进行中，进度: 25152/30344, loss: 0.84187, acc: 0.7327, time: 180.06s
+训练 epoch 6/30 regnet_y_400mf（图片） 进行中，进度: 27968/30344, loss: 0.84010, acc: 0.7348, time: 200.06s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 regnet_y_400mf | 本轮 AUC=0.71972667 | 自己的历史最佳 AUC=0.71545120 | 更新
+epoch: 6/30, model: regnet_y_400mf, loss: 0.83970, acc: 0.7348, val_loss: 0.51935, val_acc: 0.7125, auc: 0.71972667, f1: 0.34950, time: 217.22s, best_epoch: 6
+组合更新判断 | 本轮 AUC=0.73371924 | 历史最佳 AUC=0.73563930 | 保留
+组合验证: epoch 6/30, AUC=0.73371924, F1=0.36306, acc=0.7029
+第 6 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+训练 epoch 7/30 cnn_v2（图片） 开始，进度: 0/30344
+训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 2816/30344, loss: 0.84842, acc: 0.7408, time: 20.02s
+训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 5632/30344, loss: 0.83252, acc: 0.7392, time: 40.03s
+训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 8448/30344, loss: 0.82935, acc: 0.7420, time: 60.03s
+训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 11264/30344, loss: 0.83017, acc: 0.7414, time: 80.03s
+训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 14080/30344, loss: 0.83249, acc: 0.7372, time: 100.05s
+训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 16896/30344, loss: 0.83403, acc: 0.7371, time: 120.05s
+训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 19648/30344, loss: 0.83109, acc: 0.7383, time: 140.05s
+训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 22272/30344, loss: 0.82930, acc: 0.7401, time: 160.06s
+训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 25088/30344, loss: 0.82752, acc: 0.7414, time: 180.08s
+训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 27840/30344, loss: 0.82736, acc: 0.7414, time: 200.08s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 cnn_v2 | 本轮 AUC=0.71845401 | 自己的历史最佳 AUC=0.71668647 | 更新
+epoch: 7/30, model: cnn_v2, loss: 0.82901, acc: 0.7413, val_loss: 0.48737, val_acc: 0.7127, auc: 0.71845401, f1: 0.36023, time: 217.83s, best_epoch: 7
+训练 epoch 7/30 resnet18（图片） 开始，进度: 0/30344
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 2816/30344, loss: 0.66244, acc: 0.7915, time: 20.02s
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 5632/30344, loss: 0.65580, acc: 0.7943, time: 40.03s
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 8448/30344, loss: 0.64663, acc: 0.7981, time: 60.03s
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 11136/30344, loss: 0.64735, acc: 0.7974, time: 80.05s
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 13440/30344, loss: 0.64695, acc: 0.7970, time: 100.05s
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 16256/30344, loss: 0.65057, acc: 0.7959, time: 120.06s
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 19200/30344, loss: 0.65156, acc: 0.7952, time: 140.08s
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 22016/30344, loss: 0.65299, acc: 0.7944, time: 160.08s
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 24512/30344, loss: 0.65404, acc: 0.7937, time: 180.09s
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 27136/30344, loss: 0.65620, acc: 0.7930, time: 200.09s
+训练 epoch 7/30 resnet18（图片） 进行中，进度: 29824/30344, loss: 0.65667, acc: 0.7926, time: 220.11s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 resnet18 | 本轮 AUC=0.72330513 | 自己的历史最佳 AUC=0.73646166 | 保留
+epoch: 7/30, model: resnet18, loss: 0.65651, acc: 0.7927, val_loss: 0.44324, val_acc: 0.7600, auc: 0.72330513, f1: 0.37412, time: 224.02s, best_epoch: 5
+训练 epoch 7/30 densenet_lite（图片） 开始，进度: 0/30344
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 2560/30344, loss: 0.76533, acc: 0.7640, time: 20.00s
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 5120/30344, loss: 0.76097, acc: 0.7647, time: 40.02s
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 7808/30344, loss: 0.76021, acc: 0.7639, time: 60.02s
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 10496/30344, loss: 0.76590, acc: 0.7628, time: 80.03s
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 13312/30344, loss: 0.76902, acc: 0.7616, time: 100.03s
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 16000/30344, loss: 0.77003, acc: 0.7614, time: 120.05s
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 18752/30344, loss: 0.76459, acc: 0.7631, time: 140.06s
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 21440/30344, loss: 0.76329, acc: 0.7640, time: 160.06s
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 24128/30344, loss: 0.76152, acc: 0.7640, time: 180.08s
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 26880/30344, loss: 0.75917, acc: 0.7650, time: 200.08s
+训练 epoch 7/30 densenet_lite（图片） 进行中，进度: 29312/30344, loss: 0.76099, acc: 0.7655, time: 220.09s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 densenet_lite | 本轮 AUC=0.73532478 | 自己的历史最佳 AUC=0.74480092 | 保留
+epoch: 7/30, model: densenet_lite, loss: 0.76213, acc: 0.7652, val_loss: 0.51213, val_acc: 0.7058, auc: 0.73532478, f1: 0.37814, time: 226.52s, best_epoch: 4
+训练 epoch 7/30 efficientnet_b0（图片） 开始，进度: 0/30344
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 2944/30344, loss: 0.72944, acc: 0.7590, time: 20.00s
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 5888/30344, loss: 0.72967, acc: 0.7575, time: 40.02s
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 8448/30344, loss: 0.72453, acc: 0.7588, time: 60.02s
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 11008/30344, loss: 0.73179, acc: 0.7567, time: 80.03s
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 13696/30344, loss: 0.73741, acc: 0.7564, time: 100.05s
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 16384/30344, loss: 0.73853, acc: 0.7546, time: 120.05s
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 19072/30344, loss: 0.74048, acc: 0.7532, time: 140.06s
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 21632/30344, loss: 0.74244, acc: 0.7524, time: 160.06s
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 24192/30344, loss: 0.74327, acc: 0.7521, time: 180.08s
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 26880/30344, loss: 0.74298, acc: 0.7525, time: 200.08s
+训练 epoch 7/30 efficientnet_b0（图片） 进行中，进度: 29632/30344, loss: 0.74482, acc: 0.7527, time: 220.09s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 efficientnet_b0 | 本轮 AUC=0.69721812 | 自己的历史最佳 AUC=0.71452315 | 保留
+epoch: 7/30, model: efficientnet_b0, loss: 0.74458, acc: 0.7528, val_loss: 0.53270, val_acc: 0.6958, auc: 0.69721812, f1: 0.35836, time: 225.05s, best_epoch: 6
+训练 epoch 7/30 regnet_y_400mf（图片） 开始，进度: 0/30344
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 2688/30344, loss: 0.80028, acc: 0.7361, time: 20.00s
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 5120/30344, loss: 0.79999, acc: 0.7446, time: 40.02s
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 7552/30344, loss: 0.81031, acc: 0.7419, time: 60.03s
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 9856/30344, loss: 0.81419, acc: 0.7391, time: 80.03s
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 12416/30344, loss: 0.81177, acc: 0.7405, time: 100.05s
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 14976/30344, loss: 0.81186, acc: 0.7419, time: 120.05s
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 17536/30344, loss: 0.81267, acc: 0.7402, time: 140.06s
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 20032/30344, loss: 0.81263, acc: 0.7400, time: 160.06s
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 22656/30344, loss: 0.81392, acc: 0.7400, time: 180.06s
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 25344/30344, loss: 0.81442, acc: 0.7408, time: 200.06s
+训练 epoch 7/30 regnet_y_400mf（图片） 进行中，进度: 27904/30344, loss: 0.81650, acc: 0.7406, time: 220.06s
+验证（图片） 开始，进度: 0/1422
+验证（图片） 进行中，进度: 1280/1422, time: 20.02s
+模型更新判断 regnet_y_400mf | 本轮 AUC=0.72152966 | 自己的历史最佳 AUC=0.71972667 | 更新
+epoch: 7/30, model: regnet_y_400mf, loss: 0.81572, acc: 0.7401, val_loss: 0.48923, val_acc: 0.7264, auc: 0.72152966, f1: 0.36174, time: 238.78s, best_epoch: 7
+组合更新判断 | 本轮 AUC=0.73747087 | 历史最佳 AUC=0.73563930 | 五模型整组更新
+组合验证: epoch 7/30, AUC=0.73747087, F1=0.37330, acc=0.7329
+第 7 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+训练 epoch 8/30 cnn_v2（图片） 开始，进度: 0/30344
+训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 2560/30344, loss: 0.83289, acc: 0.7456, time: 20.01s
+训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 5184/30344, loss: 0.81822, acc: 0.7488, time: 40.01s
+训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 7808/30344, loss: 0.81418, acc: 0.7503, time: 60.03s
+训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 10496/30344, loss: 0.82339, acc: 0.7454, time: 80.03s
+训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 13312/30344, loss: 0.82280, acc: 0.7436, time: 100.05s
+训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 16256/30344, loss: 0.82302, acc: 0.7431, time: 120.05s
+训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 19136/30344, loss: 0.82080, acc: 0.7436, time: 140.06s
+训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 22080/30344, loss: 0.81956, acc: 0.7444, time: 160.06s
+训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 24896/30344, loss: 0.82341, acc: 0.7438, time: 180.08s
+训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 27776/30344, loss: 0.82486, acc: 0.7431, time: 200.09s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 cnn_v2 | 本轮 AUC=0.72672308 | 自己的历史最佳 AUC=0.71845401 | 更新
+epoch: 8/30, model: cnn_v2, loss: 0.82451, acc: 0.7435, val_loss: 0.61819, val_acc: 0.6164, auc: 0.72672308, f1: 0.33561, time: 217.62s, best_epoch: 8
+训练 epoch 8/30 resnet18（图片） 开始，进度: 0/30344
+训练 epoch 8/30 resnet18（图片） 进行中，进度: 2816/30344, loss: 0.55796, acc: 0.8271, time: 20.00s
+训练 epoch 8/30 resnet18（图片） 进行中，进度: 5632/30344, loss: 0.53840, acc: 0.8320, time: 40.01s
+训练 epoch 8/30 resnet18（图片） 进行中，进度: 8704/30344, loss: 0.53337, acc: 0.8344, time: 60.01s
+训练 epoch 8/30 resnet18（图片） 进行中，进度: 11648/30344, loss: 0.53449, acc: 0.8348, time: 80.03s
+训练 epoch 8/30 resnet18（图片） 进行中，进度: 14592/30344, loss: 0.54018, acc: 0.8323, time: 100.03s
+训练 epoch 8/30 resnet18（图片） 进行中，进度: 17408/30344, loss: 0.54607, acc: 0.8300, time: 120.03s
+训练 epoch 8/30 resnet18（图片） 进行中，进度: 20224/30344, loss: 0.54902, acc: 0.8287, time: 140.05s
+训练 epoch 8/30 resnet18（图片） 进行中，进度: 22976/30344, loss: 0.55284, acc: 0.8269, time: 160.05s
+训练 epoch 8/30 resnet18（图片） 进行中，进度: 25856/30344, loss: 0.55367, acc: 0.8266, time: 180.06s
+训练 epoch 8/30 resnet18（图片） 进行中，进度: 28800/30344, loss: 0.55594, acc: 0.8260, time: 200.08s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 resnet18 | 本轮 AUC=0.71539057 | 自己的历史最佳 AUC=0.73646166 | 保留
+epoch: 8/30, model: resnet18, loss: 0.55743, acc: 0.8257, val_loss: 0.47872, val_acc: 0.7477, auc: 0.71539057, f1: 0.35964, time: 209.67s, best_epoch: 5
+训练 epoch 8/30 densenet_lite（图片） 开始，进度: 0/30344
+训练 epoch 8/30 densenet_lite（图片） 进行中，进度: 2816/30344, loss: 0.77304, acc: 0.7576, time: 20.02s
+训练 epoch 8/30 densenet_lite（图片） 进行中，进度: 5760/30344, loss: 0.75342, acc: 0.7647, time: 40.02s
+训练 epoch 8/30 densenet_lite（图片） 进行中，进度: 7808/30344, loss: 0.75292, acc: 0.7668, time: 60.03s
+训练 epoch 8/30 densenet_lite（图片） 进行中，进度: 10880/30344, loss: 0.74914, acc: 0.7679, time: 80.03s
+训练 epoch 8/30 densenet_lite（图片） 进行中，进度: 13952/30344, loss: 0.75170, acc: 0.7662, time: 100.05s
+训练 epoch 8/30 densenet_lite（图片） 进行中，进度: 17024/30344, loss: 0.75291, acc: 0.7653, time: 120.06s
+训练 epoch 8/30 densenet_lite（图片） 进行中，进度: 20096/30344, loss: 0.75006, acc: 0.7646, time: 140.08s
+训练 epoch 8/30 densenet_lite（图片） 进行中，进度: 22912/30344, loss: 0.74851, acc: 0.7657, time: 160.08s
+训练 epoch 8/30 densenet_lite（图片） 进行中，进度: 25728/30344, loss: 0.74732, acc: 0.7662, time: 180.08s
+训练 epoch 8/30 densenet_lite（图片） 进行中，进度: 28544/30344, loss: 0.74640, acc: 0.7671, time: 200.09s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 densenet_lite | 本轮 AUC=0.74152230 | 自己的历史最佳 AUC=0.74480092 | 保留
+epoch: 8/30, model: densenet_lite, loss: 0.74714, acc: 0.7667, val_loss: 0.48799, val_acc: 0.7212, auc: 0.74152230, f1: 0.37033, time: 212.61s, best_epoch: 4
+训练 epoch 8/30 efficientnet_b0（图片） 开始，进度: 0/30344
+训练 epoch 8/30 efficientnet_b0（图片） 进行中，进度: 2560/30344, loss: 0.68082, acc: 0.7763, time: 20.00s
+训练 epoch 8/30 efficientnet_b0（图片） 进行中，进度: 5376/30344, loss: 0.67808, acc: 0.7744, time: 40.00s
+训练 epoch 8/30 efficientnet_b0（图片） 进行中，进度: 8192/30344, loss: 0.69089, acc: 0.7685, time: 60.01s
+训练 epoch 8/30 efficientnet_b0（图片） 进行中，进度: 11008/30344, loss: 0.69347, acc: 0.7672, time: 80.01s
+训练 epoch 8/30 efficientnet_b0（图片） 进行中，进度: 13824/30344, loss: 0.69863, acc: 0.7652, time: 100.03s
+训练 epoch 8/30 efficientnet_b0（图片） 进行中，进度: 16704/30344, loss: 0.69843, acc: 0.7653, time: 120.03s
+训练 epoch 8/30 efficientnet_b0（图片） 进行中，进度: 19648/30344, loss: 0.70039, acc: 0.7652, time: 140.05s
+训练 epoch 8/30 efficientnet_b0（图片） 进行中，进度: 22464/30344, loss: 0.70086, acc: 0.7647, time: 160.05s
+训练 epoch 8/30 efficientnet_b0（图片） 进行中，进度: 25408/30344, loss: 0.70516, acc: 0.7633, time: 180.06s
+训练 epoch 8/30 efficientnet_b0（图片） 进行中，进度: 28352/30344, loss: 0.70557, acc: 0.7633, time: 200.08s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 efficientnet_b0 | 本轮 AUC=0.70745829 | 自己的历史最佳 AUC=0.71452315 | 保留
+epoch: 8/30, model: efficientnet_b0, loss: 0.70525, acc: 0.7631, val_loss: 0.49620, val_acc: 0.7068, auc: 0.70745829, f1: 0.35525, time: 213.86s, best_epoch: 6
+训练 epoch 8/30 regnet_y_400mf（图片） 开始，进度: 0/30344
+训练 epoch 8/30 regnet_y_400mf（图片） 进行中，进度: 2880/30344, loss: 0.78309, acc: 0.7506, time: 20.02s
+训练 epoch 8/30 regnet_y_400mf（图片） 进行中，进度: 5760/30344, loss: 0.78053, acc: 0.7517, time: 40.03s
+训练 epoch 8/30 regnet_y_400mf（图片） 进行中，进度: 8640/30344, loss: 0.78372, acc: 0.7496, time: 60.03s
+训练 epoch 8/30 regnet_y_400mf（图片） 进行中，进度: 11584/30344, loss: 0.78345, acc: 0.7487, time: 80.05s
+训练 epoch 8/30 regnet_y_400mf（图片） 进行中，进度: 14528/30344, loss: 0.78877, acc: 0.7453, time: 100.05s
+训练 epoch 8/30 regnet_y_400mf（图片） 进行中，进度: 17600/30344, loss: 0.78961, acc: 0.7456, time: 120.05s
+训练 epoch 8/30 regnet_y_400mf（图片） 进行中，进度: 20672/30344, loss: 0.79316, acc: 0.7442, time: 140.06s
+训练 epoch 8/30 regnet_y_400mf（图片） 进行中，进度: 23040/30344, loss: 0.79376, acc: 0.7447, time: 160.06s
+训练 epoch 8/30 regnet_y_400mf（图片） 进行中，进度: 25856/30344, loss: 0.79611, acc: 0.7434, time: 180.06s
+训练 epoch 8/30 regnet_y_400mf（图片） 进行中，进度: 28800/30344, loss: 0.79790, acc: 0.7436, time: 200.08s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 regnet_y_400mf | 本轮 AUC=0.72440583 | 自己的历史最佳 AUC=0.72152966 | 更新
+epoch: 8/30, model: regnet_y_400mf, loss: 0.79793, acc: 0.7434, val_loss: 0.51499, val_acc: 0.6925, auc: 0.72440583, f1: 0.35717, time: 210.56s, best_epoch: 8
+组合更新判断 | 本轮 AUC=0.74154925 | 历史最佳 AUC=0.73747087 | 五模型整组更新
+组合验证: epoch 8/30, AUC=0.74154925, F1=0.36862, acc=0.7107
+第 8 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+训练 epoch 9/30 cnn_v2（图片） 开始，进度: 0/30344
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 2880/30344, loss: 0.82528, acc: 0.7398, time: 20.02s
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 5632/30344, loss: 0.82330, acc: 0.7366, time: 40.02s
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 8448/30344, loss: 0.81846, acc: 0.7384, time: 60.03s
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 11200/30344, loss: 0.81841, acc: 0.7405, time: 80.03s
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 14016/30344, loss: 0.81969, acc: 0.7415, time: 100.03s
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 16832/30344, loss: 0.81857, acc: 0.7413, time: 120.05s
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 19648/30344, loss: 0.81932, acc: 0.7397, time: 140.05s
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 22464/30344, loss: 0.82060, acc: 0.7397, time: 160.06s
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 25280/30344, loss: 0.81924, acc: 0.7416, time: 180.08s
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 28096/30344, loss: 0.81793, acc: 0.7427, time: 200.08s
+训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 30016/30344, loss: 0.81812, acc: 0.7430, time: 220.09s
+验证（图片） 开始，进度: 0/1422
+模型更新判断 cnn_v2 | 本轮 AUC=0.72877494 | 自己的历史最佳 AUC=0.72672308 | 更新
+epoch: 9/30, model: cnn_v2, loss: 0.81826, acc: 0.7432, val_loss: 0.50477, val_acc: 0.6988, auc: 0.72877494, f1: 0.35626, time: 222.38s, best_epoch: 9
+训练 epoch 9/30 resnet18（图片） 开始，进度: 0/30344
+训练 epoch 9/30 resnet18（图片） 进行中，进度: 2816/30344, loss: 0.44981, acc: 0.8562, time: 20.02s
+训练 epoch 9/30 resnet18（图片） 进行中，进度: 5632/30344, loss: 0.42751, acc: 0.8668, time: 40.02s
+训练 epoch 9/30 resnet18（图片） 进行中，进度: 8448/30344, loss: 0.42391, acc: 0.8709, time: 60.03s
+训练 epoch 9/30 resnet18（图片） 进行中，进度: 11264/30344, loss: 0.42917, acc: 0.8705, time: 80.03s
+训练 epoch 9/30 resnet18（图片） 进行中，进度: 14144/30344, loss: 0.43457, acc: 0.8685, time: 100.03s
+训练 epoch 9/30 resnet18（图片） 进行中，进度: 16832/30344, loss: 0.43641, acc: 0.8675, time: 120.05s
+训练 epoch 9/30 resnet18（图片） 进行中，进度: 19648/30344, loss: 0.43896, acc: 0.8669, time: 140.05s
+训练 epoch 9/30 resnet18（图片） 进行中，进度: 22464/30344, loss: 0.44179, acc: 0.8661, time: 160.05s
+训练 epoch 9/30 resnet18（图片） 进行中，进度: 25280/30344, loss: 0.44495, acc: 0.8647, time: 180.06s
+训练 epoch 9/30 resnet18（图片） 进行中，进度: 28224/30344, loss: 0.44884, acc: 0.8636, time: 200.08s
+验证（图片） 开始，进度: 0/1422
