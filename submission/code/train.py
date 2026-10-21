@@ -1,165 +1,238 @@
-"""课堂 CNN todo3：旧 CNN 热启动、训练前验证、逐轮比较 Study 级 AUROC。"""
-
+import csv
+import json
 import math
 import time
 from datetime import datetime
-from pathlib import Path
 
-import numpy as np
 import torch
 import torch.nn as nn
+import torch.optim as optim
 from torch.utils.data import DataLoader
 
-from model import ClassroomCNN, ImageDataset
-from predict import infer
-from utils import ProgressReporter, load_records
+from model import ImageModel, create_dataset
+from predict import evaluate
+from settings import (
+    ARCHITECTURE, AUGMENT, BATCH_SIZE, CONFIG_PATH, DATA_ROOT, DROPOUT,
+    EARLY_STOPPING_PATIENCE, EPOCHS, EXPERIMENT_NAME, GRADIENT_CLIP_NORM,
+    IMAGE_SIZE, LEARNING_RATE, LOSS, MODEL_PATH, NUM_WORKERS, RECORD_DIR,
+    SEED, STEM, THRESHOLD, USE_AMP, WEIGHT_DECAY,
+)
+from utils import CLASS_NUM, ProgressReporter, TrainingLogger
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-SUBMISSION_DIR = Path(__file__).resolve().parents[1]
-DATA_ROOT = PROJECT_ROOT / "cxr_first"
-MODEL_PATH = SUBMISSION_DIR / "model" / "best_model.pth"
-SEED_PATH = SUBMISSION_DIR / "model" / "seed_cnn.pth"
-RECORD_DIR = PROJECT_ROOT / "说明文档" / "训练记录"
+LABEL_NAMES = [
+    "Enlarged Cardiomediastinum", "Pneumothorax", "Consolidation",
+    "Pneumonia", "Edema", "Cardiomegaly", "Atelectasis", "Lung Opacity",
+    "Pleural Effusion", "No Finding",
+]
+CATEGORY_IDS = list(range(1, CLASS_NUM + 1))
 
-EPOCHS = 30
-IMAGE_SIZE = 256
-BATCH_SIZE = 64
-PATIENCE = 12  # 早停轮次（保留远端 v1.6.1 的设置）
-LEARNING_RATE = 1e-4
-NUM_WORKERS = 2
-
-
-class Logger:
-    """复用旧项目训练记录习惯；打印同一内容到终端和日志。"""
-
-    def __init__(self, directory):
-        """自写：生成独立、可追溯的本次训练记录。"""
-        directory = Path(directory)
-        directory.mkdir(parents=True, exist_ok=True)
-        self.path = directory / ("训练记录_submission2_%s.log" % datetime.now().strftime("%Y%m%d_%H%M%S"))
-
-    def write(self, message):
-        """复用旧项目 TrainingLogger；一行同时输出与保存。"""
-        print(message, flush=True)
-        with self.path.open("a", encoding="utf-8") as file:
-            file.write(str(message) + "\n")
+DEVICE = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
 
-def should_update(current_auc, best_auc):
-    """复用旧版 AUC 更新原则：只接受有限且严格更高的 Study 级 Macro-AUROC。"""
-    return math.isfinite(float(current_auc)) and float(current_auc) > float(best_auc)
+def calculate_pos_weight(train_dataset):
+    labels = torch.stack([torch.as_tensor(r["labels"], dtype=torch.float32) for r in train_dataset.records])
+    if labels.ndim != 2 or labels.shape[1] != CLASS_NUM or not torch.isin(labels, torch.tensor([0., 1.])).all():
+        raise ValueError("训练标签必须为十维0/1向量。")
+    positive = labels.sum(0)
+    negative = len(labels) - positive
+    if (positive <= 0).any() or (negative <= 0).any():
+        raise ValueError("加权 BCE 要求训练集每个类别均含正负样本。")
+    return torch.sqrt(negative / positive).to(DEVICE)
 
 
-def save_best(model, path, auc, epoch, image_size, mode):
-    """自写：原子保存最佳 CNN 参数、训练轮次与对应图像预处理方式。"""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    state = {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
-    checkpoint = {"architecture": "cnn_v2", "state_dict": state, "best_auc": float(auc),
-                  "best_epoch": int(epoch), "image_size": int(image_size), "mode": mode}
-    temporary = path.with_name(path.name + ".tmp")
-    torch.save(checkpoint, temporary)
-    temporary.replace(path)
-
-
-def train_one_epoch(model, loader, optimizer, criterion, device, epoch, output):
-    """改写课堂 CNN todo3：一轮 BCE 反向传播，打印进度/损失/准确率。"""
-    model.train()
-    count = correct = label_count = 0
-    loss_sum = 0.0
-    reporter = ProgressReporter("训练 epoch %d（图片）" % epoch, len(loader.dataset), output).start()
+def save_best_checkpoint(model, config_data):
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    model_temp_path = MODEL_PATH.with_name(MODEL_PATH.name + '.tmp')
+    config_temp_path = CONFIG_PATH.with_name(CONFIG_PATH.name + '.tmp')
+    model_backup_path = MODEL_PATH.with_name(MODEL_PATH.name + '.backup')
+    config_backup_path = CONFIG_PATH.with_name(CONFIG_PATH.name + '.backup')
     try:
-        for images, labels, _, _ in loader:
-            images = images.to(device, non_blocking=device.type == "cuda")
-            labels = labels.to(device, non_blocking=device.type == "cuda")
-            optimizer.zero_grad(set_to_none=True)
-            logits = model(images)
-            loss = criterion(logits, labels)
-            loss.backward()
-            nn.utils.clip_grad_norm_(model.parameters(), 5.0)
-            optimizer.step()
-            count += len(images)
-            loss_sum += loss.item() * len(images)
-            correct += ((torch.sigmoid(logits) > 0.5) == (labels > 0.5)).sum().item()
-            label_count += labels.numel()
-            reporter.update(count, "loss: %.5f, acc: %.4f" % (loss_sum / count, correct / label_count))
-    finally:
-        reporter.stop()
-    return loss_sum / count, correct / label_count
-
-
-def train(epochs=EPOCHS, image_size=IMAGE_SIZE, batch_size=BATCH_SIZE, num_workers=NUM_WORKERS):
-    """自写：完整验证旧权重基线，再训练并只在 AUC 提升时更新最佳 PTH。"""
-    logger = Logger(RECORD_DIR)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if device.type == "cuda":
-        torch.backends.cudnn.benchmark = True
-    logger.write("训练开始，device: %s, CUDA可用: %s" % (device, torch.cuda.is_available()))
-    if device.type != "cuda":
-        logger.write("建议用 GPU 训练；CPU 的完整图像解码和 256px 训练会慢。")
-    train_records = load_records(DATA_ROOT / "train.csv", DATA_ROOT / "train")
-    valid_records = load_records(DATA_ROOT / "valid.csv", DATA_ROOT / "valid")
-    logger.write("数据准备完成，训练图片: %d，验证图片: %d" % (len(train_records), len(valid_records)))
-    model = ClassroomCNN().to(device)
-    if MODEL_PATH.is_file():
-        checkpoint = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
-        if checkpoint.get("architecture") != "cnn_v2":
-            raise ValueError("既有最佳模型类型不匹配")
-        model.load_state_dict(checkpoint["state_dict"], strict=True)
-        baseline_size, baseline_mode = int(checkpoint["image_size"]), checkpoint["mode"]
-        logger.write("读取已有最佳模型: %s" % MODEL_PATH)
-    else:
-        model.load_state_dict(torch.load(SEED_PATH, map_location="cpu", weights_only=True), strict=True)
-        baseline_size, baseline_mode = 160, "legacy"
-        logger.write("读取内置自有 CNN 权重: %s" % SEED_PATH)
-    baseline_data = ImageDataset(valid_records, baseline_size, baseline_mode)
-    baseline = infer(model, baseline_data, batch_size, num_workers, device, logger.write)
-    best_auc = baseline["macro_auc"]
-    if not math.isfinite(best_auc):
-        raise ValueError("验证集不能计算 AUC，请检查各类别是否均有正负样本")
-    logger.write("训练前基线: AUC=%.8f, F1=%.4f, acc=%.4f, val_loss=%.5f, 可评估类别=%d" %
-                 (best_auc, baseline["macro_f1"], baseline["accuracy"], baseline["loss"], baseline["auc_classes"]))
-    if not MODEL_PATH.is_file():
-        save_best(model, MODEL_PATH, best_auc, 0, baseline_size, baseline_mode)
-    train_data = ImageDataset(train_records, image_size, "letterbox", augment=True)
-    valid_data = ImageDataset(valid_records, image_size, "letterbox")
-    loader = DataLoader(train_data, batch_size=batch_size, shuffle=True, num_workers=num_workers,
-                        persistent_workers=num_workers > 0, pin_memory=device.type == "cuda")
-    targets = np.stack([record["labels"] for record in train_records])
-    positive = targets.sum(axis=0)
-    weights = np.clip(np.sqrt((len(targets) - positive) / np.maximum(positive, 1)), 1, 6)
-    criterion = nn.BCEWithLogitsLoss(pos_weight=torch.as_tensor(weights, dtype=torch.float32, device=device))
-    optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE, weight_decay=1e-4)
-    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="max", factor=0.5, patience=2,
-                                                            min_lr=1e-6)
-    logger.write("正类权重: %s; 图片尺寸: %d; 不裁剪" % (np.round(weights, 2).tolist(), image_size))
-    unchanged = 0
-    for epoch in range(1, int(epochs) + 1):
-        started = time.monotonic()
-        loss, acc = train_one_epoch(model, loader, optimizer, criterion, device, epoch, logger.write)
-        metrics = infer(model, valid_data, batch_size, num_workers, device, logger.write)
-        auc = metrics["macro_auc"]
-        old = best_auc
-        if should_update(auc, best_auc):
-            best_auc, unchanged = auc, 0
-            save_best(model, MODEL_PATH, best_auc, epoch, image_size, "letterbox")
-            decision = "更新最佳模型"
+        torch.save(model.state_dict(), model_temp_path)
+        with config_temp_path.open('w', encoding='utf-8') as file:
+            json.dump(config_data, file, ensure_ascii=False, indent=2)
+        try:
+            saved_state = torch.load(model_temp_path, map_location='cpu', weights_only=True)
+        except TypeError:
+            saved_state = torch.load(model_temp_path, map_location='cpu')
+        if set(saved_state) != set(model.state_dict()):
+            raise RuntimeError('临时模型参数不完整，保留原有 best_model.pth。')
+        if model_backup_path.exists() or config_backup_path.exists():
+            raise RuntimeError('发现上次未清理的模型备份文件，请先检查 当前实验模型目录。')
+        model_backed_up = config_backed_up = False
+        model_installed = config_installed = False
+        try:
+            if MODEL_PATH.is_file():
+                MODEL_PATH.replace(model_backup_path)
+                model_backed_up = True
+            if CONFIG_PATH.is_file():
+                CONFIG_PATH.replace(config_backup_path)
+                config_backed_up = True
+            model_temp_path.replace(MODEL_PATH)
+            model_installed = True
+            config_temp_path.replace(CONFIG_PATH)
+            config_installed = True
+        except Exception:
+            if model_installed:
+                MODEL_PATH.unlink(missing_ok=True)
+            if config_installed:
+                CONFIG_PATH.unlink(missing_ok=True)
+            if model_backed_up:
+                model_backup_path.replace(MODEL_PATH)
+            if config_backed_up:
+                config_backup_path.replace(CONFIG_PATH)
+            raise
         else:
-            unchanged += 1
-            decision = "保留旧模型"
-        scheduler.step(auc if math.isfinite(auc) else -1)
-        logger.write("模型更新判断 | 本轮 AUC=%.8f | 历史最佳 AUC=%.8f | %s" % (auc, old, decision))
-        logger.write("epoch: %d/%d, loss: %.5f, acc: %.4f, val_loss: %.5f, val_acc: %.4f, "
-                     "auc: %.8f, f1: %.4f, lr: %.7f, time: %.2fs" %
-                     (epoch, epochs, loss, acc, metrics["loss"], metrics["accuracy"], auc, metrics["macro_f1"],
-                      optimizer.param_groups[0]["lr"], time.monotonic() - started))
-        if unchanged >= PATIENCE:
-            logger.write("连续 %d 轮 AUC 未提升，提前停止。" % PATIENCE)
+            model_backup_path.unlink(missing_ok=True)
+            config_backup_path.unlink(missing_ok=True)
+    finally:
+        model_temp_path.unlink(missing_ok=True)
+        config_temp_path.unlink(missing_ok=True)
+
+
+def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
+
+    if DEVICE.type == "cuda":
+        print("=" * 50)
+        print("GPU训练已启用")
+        print("GPU型号:", torch.cuda.get_device_name(0))
+        print("PyTorch版本:", torch.__version__)
+        print("CUDA版本:", torch.version.cuda)
+        print("GPU显存: %.2f GB" % (
+                torch.cuda.get_device_properties(0).total_memory / 1024 ** 3
+        ))
+        print("=" * 50)
+    else:
+        print("当前使用CPU训练")
+        print("PyTorch版本:", torch.__version__)
+        print("CUDA是否可用:", torch.cuda.is_available())
+
+    if output_dim != CLASS_NUM or EPOCHS <= 0 or LOSS not in {"bce", "weighted_bce"}:
+        raise ValueError("要求十类输出、正训练轮数及 bce/weighted_bce 损失。")
+    if train_dataset.image_size != IMAGE_SIZE or valid_dataset.image_size != IMAGE_SIZE:
+        raise ValueError("数据集尺寸与当前实验 IMAGE_SIZE 不一致。")
+    if valid_dataset.augment:
+        raise ValueError("验证集不能启用随机增强。")
+    torch.manual_seed(SEED)
+    if DEVICE.type == "cuda":
+        torch.cuda.manual_seed_all(SEED)
+    dataloader = DataLoader(
+        train_dataset, batch_size=BATCH_SIZE, shuffle=True,
+        generator=torch.Generator().manual_seed(SEED), num_workers=NUM_WORKERS,
+        persistent_workers=NUM_WORKERS > 0, pin_memory=DEVICE.type == "cuda",
+    )
+    model = ImageModel(output_dim, DROPOUT, ARCHITECTURE, STEM).to(DEVICE)
+    pos_weight = calculate_pos_weight(train_dataset) if LOSS == "weighted_bce" else None
+    criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    optimizer = optim.AdamW(model.parameters(), lr=LEARNING_RATE, weight_decay=WEIGHT_DECAY)
+    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="max", factor=0.5, patience=2, min_lr=1e-6)
+    amp_enabled = USE_AMP and DEVICE.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=amp_enabled)
+    logger = TrainingLogger(RECORD_DIR)
+    history_path = logger.path.with_suffix(".csv")
+    logger.write("实验: %s | %s, stem=%s, input=%d, device=%s" % (EXPERIMENT_NAME, ARCHITECTURE, STEM, IMAGE_SIZE, DEVICE))
+    logger.write("从随机初始化开始，不读取旧权重、不续训。")
+    logger.write("AdamW | lr=%g, weight_decay=%g, batch=%d, dropout=%g, loss=%s, augment=%s, AMP=%s" % (
+        LEARNING_RATE, WEIGHT_DECAY, BATCH_SIZE, DROPOUT, LOSS, train_dataset.augment, amp_enabled))
+    logger.write("训练 loss 为%s；验证 loss 为普通 BCE。" % LOSS)
+    if pos_weight is not None:
+        logger.write("pos_weight: %s" % pos_weight.tolist())
+    logger.write("参数量: %d" % sum(p.numel() for p in model.parameters()))
+    logger.write("指标记录: %s" % history_path)
+    baseline = evaluate(model, valid_dataset, BATCH_SIZE, DEVICE, THRESHOLD, logger.write)
+    logger.write("epoch 0 | auc=%.8f, f1=%.5f" % (baseline["macro_auc"], baseline["macro_f1"]))
+    best_auc, best_epoch, best_metrics = float("-inf"), 0, None
+    no_improvement = 0
+    completed_epochs = 0
+    fields = ["epoch", "train_loss", "train_accuracy", "valid_loss", "macro_auc", "macro_f1", "learning_rate", "next_learning_rate"]
+    fields += ["auc_%d" % i for i in CATEGORY_IDS] + ["f1_%d" % i for i in CATEGORY_IDS]
+    for epoch in range(1, EPOCHS + 1):
+        started = time.time()
+        model.train()
+        total_loss = total_samples = total_correct = total_labels = 0
+        learning_rate = optimizer.param_groups[0]["lr"]
+        reporter = ProgressReporter("训练 epoch %d/%d（图片）" % (epoch, EPOCHS), len(train_dataset), output=logger.write).start()
+        try:
+            for x, y, _subjects, _studies in dataloader:
+                x = x.to(DEVICE, non_blocking=DEVICE.type == "cuda")
+                y = y.to(DEVICE, non_blocking=DEVICE.type == "cuda")
+                optimizer.zero_grad(set_to_none=True)
+                with torch.autocast(device_type=DEVICE.type, enabled=amp_enabled):
+                    logits = model(x)
+                    loss = criterion(logits, y)
+                if not torch.isfinite(loss):
+                    raise RuntimeError("训练损失出现非有限值，已保存模型保持不变。")
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                nn.utils.clip_grad_norm_(model.parameters(), GRADIENT_CLIP_NORM, error_if_nonfinite=not amp_enabled)
+                scaler.step(optimizer)
+                scaler.update()
+                total_loss += loss.item() * len(y)
+                total_samples += len(y)
+                total_labels += y.numel()
+                total_correct += ((torch.sigmoid(logits.detach()) >= THRESHOLD) == (y >= 0.5)).sum().item()
+                reporter.update(total_samples, "loss: %.5f" % (total_loss / total_samples))
+        finally:
+            reporter.stop()
+        metrics = evaluate(model, valid_dataset, BATCH_SIZE, DEVICE, THRESHOLD, logger.write)
+        current_auc = metrics["macro_auc"]
+        completed_epochs = epoch
+        if math.isfinite(current_auc):
+            scheduler.step(current_auc)
+        improved = math.isfinite(current_auc) and current_auc > best_auc
+        if improved:
+            config = {
+                "experiment_name": EXPERIMENT_NAME, "architecture": ARCHITECTURE, "stem": STEM,
+                "pretrained": False, "label_names": LABEL_NAMES, "category_ids": CATEGORY_IDS,
+                "image_size": IMAGE_SIZE, "batch_size": BATCH_SIZE, "num_workers": NUM_WORKERS,
+                "dropout": DROPOUT, "threshold": THRESHOLD, "aggregation": "mean",
+                "checkpoint_file": MODEL_PATH.name,
+                "submission_columns": ["Subject_id", "Study_id", "Predict_class", "Probability"],
+                "optimizer": "AdamW", "learning_rate": LEARNING_RATE,
+                "epoch_learning_rate": learning_rate, "weight_decay": WEIGHT_DECAY, "loss": LOSS,
+                "pos_weight": None if pos_weight is None else pos_weight.tolist(),
+                "augmentation": train_dataset.augment, "amp": amp_enabled,
+                "gradient_clip_norm": GRADIENT_CLIP_NORM, "seed": SEED,
+                "scheduler": {"name": "ReduceLROnPlateau", "factor": 0.5, "patience": 2, "min_lr": 1e-6},
+                "early_stopping_patience": EARLY_STOPPING_PATIENCE, "max_epochs": EPOCHS,
+                "best_epoch": epoch, "best_macro_auc": current_auc, "best_macro_f1": metrics["macro_f1"],
+                "per_class_auc": metrics["per_class_auc"], "per_class_f1": metrics["per_class_f1"],
+                "selection_metric": "macro_auc", "saved_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            }
+            save_best_checkpoint(model, config)
+            best_auc, best_epoch, best_metrics = current_auc, epoch, metrics.copy()
+            no_improvement = 0
+        else:
+            no_improvement += 1
+        record = {
+            "epoch": epoch, "train_loss": total_loss / total_samples,
+            "train_accuracy": total_correct / total_labels, "valid_loss": metrics["loss"],
+            "macro_auc": current_auc, "macro_f1": metrics["macro_f1"],
+            "learning_rate": learning_rate, "next_learning_rate": optimizer.param_groups[0]["lr"],
+        }
+        record.update({"auc_%d" % (i + 1): value for i, value in enumerate(metrics["per_class_auc"])})
+        record.update({"f1_%d" % (i + 1): value for i, value in enumerate(metrics["per_class_f1"])})
+        with history_path.open("a", encoding="utf-8", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=fields)
+            if epoch == 1:
+                writer.writeheader()
+            writer.writerow(record)
+        logger.write("epoch: %d/%d, loss: %.5f, val_loss: %.5f, auc: %.8f, f1: %.5f, lr: %g -> %g, time: %.2fs, early_stop: %d/%d%s" % (
+            epoch, EPOCHS, record["train_loss"], metrics["loss"], current_auc, metrics["macro_f1"],
+            learning_rate, optimizer.param_groups[0]["lr"], time.time() - started, no_improvement,
+            EARLY_STOPPING_PATIENCE, "，已保存最佳模型" if improved else ""))
+        logger.write("各类 AUC: %s" % metrics["per_class_auc"])
+        if no_improvement >= EARLY_STOPPING_PATIENCE:
+            logger.write("验证 AUC 连续%d轮未提高，提前停止。" % no_improvement)
             break
-    logger.write("训练结束，最佳本地验证 AUC=%.8f，目标0.78%s达到；模型: %s" %
-                 (best_auc, "已" if best_auc > 0.78 else "尚未", MODEL_PATH))
-    return best_auc
+    if best_metrics is None:
+        raise RuntimeError("所有训练轮次均无法计算有效 Macro-AUC，未更新最佳模型。")
+    logger.write("训练完成 | best_epoch=%d, best_auc=%.8f, best_f1=%.5f" % (best_epoch, best_auc, best_metrics["macro_f1"]))
+    logger.write("模型: %s" % MODEL_PATH)
+    return {"best_epoch": best_epoch, "best_macro_auc": best_auc, "best_macro_f1": best_metrics["macro_f1"],
+            "completed_epochs": completed_epochs, "model_path": MODEL_PATH, "config_path": CONFIG_PATH,
+            "record_path": logger.path, "history_path": history_path}
 
 
 if __name__ == "__main__":
-    train()
+    datasets = create_dataset(DATA_ROOT / "train.csv", DATA_ROOT / "valid.csv", DATA_ROOT / "train", DATA_ROOT / "valid", IMAGE_SIZE, augment=AUGMENT)
+    train(*datasets)
