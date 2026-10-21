@@ -21,10 +21,10 @@ MODEL_PATH = SUBMISSION_DIR / "model" / "best_model.pth"
 SEED_PATH = SUBMISSION_DIR / "model" / "seed_cnn.pth"
 RECORD_DIR = PROJECT_ROOT / "说明文档" / "训练记录"
 
-EPOCHS = 20
+EPOCHS = 30
 IMAGE_SIZE = 256
 BATCH_SIZE = 64
-PATIENCE = 6
+PATIENCE = 12 # 早停轮次
 LEARNING_RATE = 1e-4
 NUM_WORKERS = 2
 

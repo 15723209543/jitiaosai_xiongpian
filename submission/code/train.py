@@ -27,7 +27,7 @@ MODEL_PATH = Path(__file__).resolve().parents[1] / "model" / "best_model.pth"
 RECORD_DIR = PROJECT_ROOT / "说明文档" / "训练记录"
 ARCHIVE_PATH = PROJECT_ROOT / "三个不用的模型.zip"
 
-EPOCHS = 20
+EPOCHS = 50
 BATCH_SIZE = 64
 IMAGE_SIZE = 160
 NUM_WORKERS = 2
