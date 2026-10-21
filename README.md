@@ -1,6 +1,6 @@
 # 2026 全国高校计算机能力挑战赛——人工智能赛道：胸部 X 光多标签分类
 
-> **当前版本说明（2026-10-19）：** 当前可运行的五模型项目位于 [`submission/`](submission/README.md)，从原 `submission4/` 更名而来。运行 `submission/code/train.py` 训练，运行 `submission/code/predict.py` 生成提交 CSV。旧 `submission/`、`submission2/`、`submission3/` 已归档为本地 `三个不用的模型.zip`，并作为 [GitHub Release 附件](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/archive-submissions-1-3-20261019) 按需下载；ZIP 被 Git 忽略，普通 clone/push 不传输它。下文是旧版课堂 CNN 的**历史记录**，其中的单模型配置、权重与指标不代表当前五模型版本；当前操作请以 [`submission/README.md`](submission/README.md) 为准。说明文档全部保留。
+> **当前版本说明（2026-10-21）：** 五模型已归档到本地 `五模型归档.zip`，也可从[五模型归档 Release](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/archive-five-model-20261021)按需下载；当前活动项目由原 `submission2/` 调整为 [`submission/`](submission/README.md)。运行 `submission/code/train.py` 训练，运行 `submission/code/predict.py` 生成提交 CSV。两个旧版 ZIP 均被 Git 忽略，普通 clone/push 不传输；`三个不用的模型.zip` 仍可从[历史 Release](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/archive-submissions-1-3-20261019)下载。下文保留了旧版课堂 CNN 的**历史记录**，其权重、指标及部分目录说明不代表当前版本；当前操作请以 [`submission/README.md`](submission/README.md) 为准。已有说明文档保留。
 
 面向 2026 年第八届全国高校计算机能力挑战赛人工智能赛道胸部 X 光多标签分类题的本地训练与提交工程。
 
