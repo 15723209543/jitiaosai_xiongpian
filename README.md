@@ -1,6 +1,6 @@
 # 2026 全国高校计算机能力挑战赛——人工智能赛道：胸部 X 光多标签分类
 
-> **当前版本说明（2026-10-21）：** [`submission/`](submission/README.md) 已恢复为历史上官网提交得分最高的单模型版本：`v1.4.1` 的 ResNet-18 实验，提交成绩记录为 **72**。当前只保留该实验的一个模型权重与对应 CSV；使用方法以 [`submission/README.md`](submission/README.md) 为准。五模型仍在[五模型归档 Release](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/archive-five-model-20261021)，三个旧模型仍在[历史 Release](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/archive-submissions-1-3-20261019)，两个本地 ZIP 均被 Git 忽略。下文是旧版课堂 CNN 的**历史记录**，不代表当前模型、参数或成绩；原有说明文档保留。
+> **当前版本说明（2026-10-22）：** [`submission/`](submission/README.md) 使用从 `v1.4.1` 恢复的单模型 ResNet-18 代码，但当前权重已重新训练：最佳第 4/5 轮，验证 Macro-AUROC `0.75005059`；用户报告本次官网提交成绩为 **69.76**。历史版本曾记录成绩 **72**，对应旧权重，并非当前权重成绩。使用方法以 [`submission/README.md`](submission/README.md) 为准。五模型仍在[五模型归档 Release](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/archive-five-model-20261021)，三个旧模型仍在[历史 Release](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/archive-submissions-1-3-20261019)，两个本地 ZIP 均被 Git 忽略。下文是旧版课堂 CNN 的**历史记录**，不代表当前模型、参数或成绩；原有说明文档保留。
 
 面向 2026 年第八届全国高校计算机能力挑战赛人工智能赛道胸部 X 光多标签分类题的本地训练与提交工程。
 
