@@ -1,5 +1,7 @@
 import json
+from collections.abc import Mapping
 from pathlib import Path
+
 import numpy as np
 import torch
 import torch.nn as nn
@@ -7,94 +9,165 @@ from torch.utils.data import DataLoader
 from model import ImageDataset, ImageModel
 from utils import ProgressReporter, aggregate_study_probabilities, calculate_metrics, load_records, write_submission_csv
 from settings import DATA_ROOT, MODEL_PATH, CONFIG_PATH, OUTPUT_CSV, NUM_WORKERS
+
 TEST_CSV = DATA_ROOT / 'test.csv'
 TEST_IMAGE_DIR = DATA_ROOT / 'test'
 
-def evaluate(model, valid_dataset, batch_size=16, device=None, threshold=0.5, output=print):
+
+def evaluate_models(models, valid_dataset, batch_size=16, device=None, threshold=0.5, output=print, num_workers=NUM_WORKERS):
+    """来源：单模型 evaluate 的验证流程复用；两网络共用图片读取，分别统计 Study 级指标。"""
     device = device or torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    dataloader = DataLoader(valid_dataset, batch_size=batch_size, shuffle=False, num_workers=NUM_WORKERS, pin_memory=device.type == 'cuda')
-    model = model.to(device)
-    model.eval()
+    dataloader = DataLoader(valid_dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers,
+                            pin_memory=device.type == 'cuda')
+    if set(models) != {'resnet18', 'efficientnet_b0'}:
+        raise ValueError('验证必须同时包含 resnet18 和 efficientnet_b0。')
+    for model in models.values():
+        model.to(device).eval()
     criterion = nn.BCEWithLogitsLoss()
-    total_loss, total_samples = (0.0, 0)
-    probabilities, labels, subject_ids, study_ids = ([], [], [], [])
-    reporter = ProgressReporter('验证（图片）', len(valid_dataset), output=output).start()
+    predictions = {name: [] for name in models}
+    losses = {name: 0.0 for name in models}
+    subject_ids, study_ids, labels = [], [], []
+    completed = 0
+    reporter = ProgressReporter('双模型验证（图片）', len(valid_dataset), output=output).start()
     try:
-        with torch.no_grad():
-            for batch_idx, (x, y, batch_subjects, batch_studies) in enumerate(dataloader, start=1):
-                x, y = (x.to(device), y.to(device))
-                y_pred = model(x)
-                loss = criterion(y_pred, y)
-                probability = torch.sigmoid(y_pred).cpu().numpy()
-                probabilities.append(probability)
+        with torch.inference_mode():
+            for x, y, batch_subjects, batch_studies in dataloader:
+                x = x.to(device, non_blocking=device.type == 'cuda')
+                y = y.to(device, non_blocking=device.type == 'cuda')
+                for name, model in models.items():
+                    logits = model(x)
+                    losses[name] += criterion(logits, y).item() * len(y)
+                    predictions[name].append(torch.sigmoid(logits).cpu().numpy())
                 labels.append(y.cpu().numpy())
-                subject_ids.extend((str(value) for value in batch_subjects))
-                study_ids.extend((str(value) for value in batch_studies))
-                total_loss += loss.item() * len(y)
-                total_samples += len(y)
-                reporter.update(total_samples, 'batch: %d/%d, loss: %.5f' % (batch_idx, len(dataloader), total_loss / total_samples))
+                subject_ids.extend(map(str, batch_subjects))
+                study_ids.extend(map(str, batch_studies))
+                completed += len(y)
+                reporter.update(completed)
     finally:
         reporter.stop()
-    if not probabilities:
+    if not labels:
         raise ValueError('验证集中没有可预测的图片。')
-    aggregated = aggregate_study_probabilities(subject_ids, study_ids, np.concatenate(probabilities, axis=0), np.concatenate(labels, axis=0))
-    metrics = calculate_metrics(aggregated['labels'], aggregated['probabilities'], threshold)
-    metrics['loss'] = total_loss / total_samples
-    metrics['study_count'] = len(aggregated['study_ids'])
-    if metrics['excluded_auc_classes']:
-        output('验证 AUC 跳过类别（缺少正样本或负样本）: %s' % metrics['excluded_auc_classes'])
-    return metrics
+    image_labels = np.concatenate(labels, axis=0)
+    results, studies = {}, None
+    for name in models:
+        aggregated = aggregate_study_probabilities(
+            subject_ids, study_ids, np.concatenate(predictions[name], axis=0), image_labels)
+        if studies is None:
+            studies = {key: aggregated[key] for key in ('subject_ids', 'study_ids', 'labels')}
+            studies['probabilities'] = {}
+        elif (studies['subject_ids'] != aggregated['subject_ids'] or
+              studies['study_ids'] != aggregated['study_ids'] or
+              not np.array_equal(studies['labels'], aggregated['labels'])):
+            raise ValueError('两个模型的 Study 顺序或验证标签不一致。')
+        studies['probabilities'][name] = aggregated['probabilities']
+        results[name] = calculate_metrics(aggregated['labels'], aggregated['probabilities'], threshold)
+        results[name]['loss'] = losses[name] / completed
+        results[name]['study_count'] = len(aggregated['study_ids'])
+    return results, studies
 
-def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, output_csv=OUTPUT_CSV, model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None):
-    test_csv, image_dir = (Path(test_csv), Path(image_dir))
-    output_csv, model_path, config_path = (Path(output_csv), Path(model_path), Path(config_path))
-    if not config_path.is_file():
-        raise FileNotFoundError('模型配置不存在，请先运行 train.py: %s' % config_path)
-    if not model_path.is_file():
-        raise FileNotFoundError('模型参数不存在，请先运行 train.py: %s' % model_path)
+
+def validate_dual_checkpoint(checkpoint):
+    """来源：本项目自行编写；禁止缺失或格式错误的双模型权重生成比赛答案。"""
+    if not isinstance(checkpoint, Mapping) or not isinstance(checkpoint.get('models'), Mapping):
+        raise ValueError('双模型参数文件缺少 models。')
+    if set(checkpoint['models']) != {'resnet18', 'efficientnet_b0'}:
+        raise ValueError('双模型参数必须同时包含 resnet18 和 efficientnet_b0。')
+    if any(not isinstance(state, Mapping) or not state for state in checkpoint['models'].values()):
+        raise ValueError('双模型参数不能为空。')
+    try:
+        weight = float(checkpoint['blend_weight'])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError('双模型参数缺少有效的融合权重。') from error
+    if not np.isfinite(weight) or not 0 < weight < 1:
+        raise ValueError('双模型融合权重必须在 (0,1) 内。')
+    return weight
+
+
+def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, output_csv=OUTPUT_CSV,
+            model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None):
+    """来源：原单模型预测流程复用；双模型逐图推理、Study平均后融合，只在此函数写CSV。"""
+    test_csv, image_dir = Path(test_csv), Path(image_dir)
+    output_csv, model_path, config_path = Path(output_csv), Path(model_path), Path(config_path)
+    if not config_path.is_file() or not model_path.is_file():
+        raise FileNotFoundError(
+            '双模型参数或配置不存在，请先运行 train.py；旧版单模型仍在原文件中: %s, %s' %
+            (model_path, config_path))
     with config_path.open('r', encoding='utf-8') as file:
         config = json.load(file)
-    label_names = list(config.get('label_names') or [])
+    names = ('resnet18', 'efficientnet_b0')
     category_ids = list(config.get('category_ids') or [])
     expected_columns = ['Subject_id', 'Study_id', 'Predict_class', 'Probability']
-    if len(label_names) != 10 or category_ids != list(range(1, 11)):
-        raise ValueError('config.json 必须包含顺序固定的10个标签和类别编号1-10。')
-    if config.get('submission_columns') != expected_columns:
-        raise ValueError('config.json 的 submission_columns 与2026规程不一致。')
-    test_records = load_records(test_csv, image_dir, labeled=False)
-    test_dataset = ImageDataset(test_records, image_size=int(config.get('image_size', 160)), labeled=False)
-    dataloader = DataLoader(test_dataset, batch_size=int(config.get('batch_size', 16)), shuffle=False, num_workers=NUM_WORKERS, pin_memory=(device or torch.device('cuda' if torch.cuda.is_available() else 'cpu')).type == 'cuda')
-    device = device or torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    if (config.get('architectures') != list(names) or
+            len(config.get('label_names') or []) != 10 or
+            category_ids != list(range(1, 11)) or
+            config.get('submission_columns') != expected_columns or
+            config.get('checkpoint_file') != model_path.name):
+        raise ValueError('双模型配置的网络、标签顺序、参数文件名或2026提交字段不一致。')
+
+    checkpoint = torch.load(model_path, map_location='cpu', weights_only=True)
+    blend_weight = validate_dual_checkpoint(checkpoint)
+    if abs(blend_weight - float(config.get('blend_weight', -1))) > 1e-6:
+        raise ValueError('双模型参数与配置的融合权重不一致。')
+    device = torch.device(device) if device is not None else torch.device(
+        'cuda' if torch.cuda.is_available() else 'cpu')
     if device.type == 'cuda':
         torch.backends.cudnn.benchmark = True
-    model = ImageModel(len(label_names), float(config.get('dropout', 0.2)), architecture=config.get('architecture', 'resnet18'), stem=config.get('stem', 'standard')).to(device)
+    models = {
+        'resnet18': ImageModel(10, float(config.get('dropout', 0.2)), 'resnet18',
+                               config.get('stem', 'standard')),
+        'efficientnet_b0': ImageModel(10, float(config.get('dropout', 0.2)),
+                                      'efficientnet_b0', 'standard'),
+    }
+    for name in names:
+        models[name].load_state_dict(checkpoint['models'][name], strict=True)
+        models[name].to(device).eval()
+    del checkpoint
+
+    test_records = load_records(test_csv, image_dir, labeled=False)
+    test_dataset = ImageDataset(test_records, image_size=int(config['image_size']), labeled=False)
+    dataloader = DataLoader(
+        test_dataset, batch_size=int(config.get('batch_size', 16)), shuffle=False,
+        num_workers=int(config.get('num_workers', NUM_WORKERS)),
+        pin_memory=device.type == 'cuda')
+    predictions = {name: [] for name in names}
+    subject_ids, study_ids = [], []
+    completed = 0
+    reporter = ProgressReporter('双模型预测（图片）', len(test_dataset)).start()
     try:
-        state_dict = torch.load(model_path, map_location=device, weights_only=True)
-    except TypeError:
-        state_dict = torch.load(model_path, map_location=device)
-    model.load_state_dict(state_dict)
-    model.eval()
-    probabilities, subject_ids, study_ids = ([], [], [])
-    completed_images = 0
-    reporter = ProgressReporter('预测（图片）', len(test_dataset)).start()
-    try:
-        with torch.no_grad():
-            for batch_idx, (x, batch_subjects, batch_studies) in enumerate(dataloader, start=1):
+        with torch.inference_mode():
+            for batch_index, (x, batch_subjects, batch_studies) in enumerate(dataloader, start=1):
                 x = x.to(device, non_blocking=device.type == 'cuda')
-                y_pred = model(x)
-                probabilities.append(torch.sigmoid(y_pred).cpu().numpy())
-                subject_ids.extend((str(value) for value in batch_subjects))
-                study_ids.extend((str(value) for value in batch_studies))
-                completed_images += len(x)
-                reporter.update(completed_images, 'batch: %d/%d' % (batch_idx, len(dataloader)))
+                for name in names:
+                    logits = models[name](x)
+                    predictions[name].append(torch.sigmoid(logits).cpu().numpy())
+                subject_ids.extend(map(str, batch_subjects))
+                study_ids.extend(map(str, batch_studies))
+                completed += len(x)
+                reporter.update(completed, 'batch: %d/%d' % (batch_index, len(dataloader)))
     finally:
         reporter.stop()
-    if not probabilities:
+    if not predictions[names[0]]:
         raise ValueError('测试集中没有可预测的图片。')
-    aggregated = aggregate_study_probabilities(subject_ids, study_ids, np.concatenate(probabilities, axis=0))
-    row_count = write_submission_csv(aggregated['subject_ids'], aggregated['study_ids'], aggregated['probabilities'], output_csv, threshold=float(config.get('threshold', 0.5)), category_ids=category_ids)
-    print('预测完成，结果文件: %s' % output_csv, flush=True)
-    print('测试图片: %d, Study: %d, CSV结果行: %d' % (len(test_dataset), len(aggregated['study_ids']), row_count), flush=True)
-    return {'output_csv': output_csv, 'image_count': len(test_dataset), 'study_count': len(aggregated['study_ids']), 'row_count': row_count}
+    study_outputs = {
+        name: aggregate_study_probabilities(
+            subject_ids, study_ids, np.concatenate(predictions[name], axis=0))
+        for name in names
+    }
+    a, b = study_outputs[names[0]], study_outputs[names[1]]
+    if a['subject_ids'] != b['subject_ids'] or a['study_ids'] != b['study_ids']:
+        raise ValueError('双模型的 Study 顺序不一致，拒绝写入答案。')
+    probabilities = blend_weight * a['probabilities'] + (1 - blend_weight) * b['probabilities']
+    row_count = write_submission_csv(
+        a['subject_ids'], a['study_ids'], probabilities, output_csv,
+        threshold=float(config.get('threshold', 0.5)), category_ids=category_ids)
+    print('双模型预测完成，融合权重: ResNet18=%.1f, EfficientNet-B0=%.1f' %
+          (blend_weight, 1 - blend_weight), flush=True)
+    print('结果文件: %s' % output_csv, flush=True)
+    print('测试图片: %d, Study: %d, CSV结果行: %d' %
+          (len(test_dataset), len(a['study_ids']), row_count), flush=True)
+    return {'output_csv': output_csv, 'image_count': len(test_dataset),
+            'study_count': len(a['study_ids']), 'row_count': row_count}
+
+
 if __name__ == '__main__':
     predict()

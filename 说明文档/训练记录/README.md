@@ -18,3 +18,5 @@ Macro-F1 为 `0.3227999`；训练结束后只用官方验证集完成逐类概�
 Macro-F1 为 `0.4257506`，模型权重本身未再次改写。
 
 2026-10-22 的当前单模型训练记录位于 `resnet18_224_weighted_bce/训练记录_20261022_155309_084045.log`，共训练 5 轮，最佳第 4 轮，验证 Macro-AUROC 为 `0.75005059`。与之配套的模型在 `submission/model/best_model.pth`、配置在 `submission/model/config.json`；用户反馈官网提交成绩为 **69.76**。这是官网成绩，不等同于本地验证 AUROC；历史 72 分对应旧权重。
+
+双模型代码更新后，新的训练记录将保存在 `dual_resnet18_efficientnet_b0/` 下。当前尚未正式训练，暂无双模型 AUROC、官网成绩或对应提交 CSV；切勿把上述 69.76 分归到双模型。训练产生的 `best_dual_model.pth` 与 `dual_config.json` 会与旧单模型文件并存。

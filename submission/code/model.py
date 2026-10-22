@@ -1,8 +1,8 @@
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset
-from torchvision.models import resnet18, resnet34, resnet50
-from torchvision.transforms import Compose, Normalize, RandomAffine, Resize, ToTensor, InterpolationMode
+from torchvision.models import efficientnet_b0, resnet18, resnet34, resnet50
+from torchvision.transforms import ColorJitter, Compose, Normalize, Resize, ToTensor
 
 from utils import CLASS_NUM, load_records, read_image
 
@@ -17,10 +17,8 @@ class ImageDataset(Dataset):
             raise ValueError("数据集不能为空，图像尺寸必须至少为32。")
         transforms = [Resize((self.image_size, self.image_size))]
         if self.augment:
-            transforms.append(RandomAffine(
-                degrees=5, translate=(0.03, 0.03), scale=(0.95, 1.05),
-                interpolation=InterpolationMode.BILINEAR, fill=128,
-            ))
+            # 修改：去掉可能移动或截断胸片边缘的仿射增强；仅轻微改变成像亮度和对比度。
+            transforms.append(ColorJitter(brightness=0.08, contrast=0.08))
         transforms.extend([ToTensor(), Normalize([0.5] * 3, [0.5] * 3)])
         self.transform = Compose(transforms)
 
@@ -47,12 +45,20 @@ def create_dataset(train_csv, valid_csv, train_image_dir, valid_image_dir, image
 
 class ImageModel(nn.Module):
     def __init__(self, output_dim=CLASS_NUM, dropout=0.2, architecture="resnet18", stem="standard"):
+        """来源：原 ResNet 实现复用；新增 EfficientNet-B0 作为独立的第二个十标签网络。"""
         super().__init__()
         builders = {"resnet18": resnet18, "resnet34": resnet34, "resnet50": resnet50}
-        if architecture not in builders or stem not in {"standard", "small"}:
-            raise ValueError("不支持的 ResNet 结构或输入端类型。")
+        if architecture not in {*builders, "efficientnet_b0"} or stem not in {"standard", "small"}:
+            raise ValueError("不支持的网络结构或输入端类型。")
         self.architecture = architecture
         self.stem = stem
+        if architecture == "efficientnet_b0":
+            if stem != "standard":
+                raise ValueError("EfficientNet-B0 只支持 standard 输入端。")
+            self.backbone = efficientnet_b0(weights=None)
+            features = self.backbone.classifier[-1].in_features
+            self.backbone.classifier = nn.Sequential(nn.Dropout(dropout), nn.Linear(features, output_dim))
+            return
         self.backbone = builders[architecture](weights=None)
         if stem == "small":
             self.backbone.conv1 = nn.Conv2d(3, 64, 3, stride=1, padding=1, bias=False)
@@ -62,6 +68,7 @@ class ImageModel(nn.Module):
         self.backbone.fc = nn.Sequential(nn.Dropout(dropout), nn.Linear(features, output_dim))
 
     def forward(self, x):
+        """来源：课堂 CNN 的前向传播形式复用；调用所选骨干网络输出十个 logits。"""
         return self.backbone(x)
 
 

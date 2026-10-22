@@ -16,6 +16,8 @@ __pycache__/
 # 本计划的临时验证文件
 /tmp/
 /.superpowers/
+/submission/model/*.tmp
+/submission/model/*.backup
 
 # PDF 临时渲染预览
 /*_render_check/

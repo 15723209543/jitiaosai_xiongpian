@@ -381,6 +381,27 @@ def calculate_metrics(labels, probabilities, threshold=0.5):
     }
 
 
+def choose_blend_weight(labels, model_a, model_b, threshold=0.5):
+    """来源：本项目自行编写；在 Study 级验证概率上以 Macro-AUC 选择双模型融合权重。"""
+
+    labels = np.asarray(labels, dtype=np.float32)
+    model_a = np.asarray(model_a, dtype=np.float32)
+    model_b = np.asarray(model_b, dtype=np.float32)
+    if labels.ndim != 2 or labels.shape != model_a.shape or labels.shape != model_b.shape:
+        raise ValueError("双模型验证概率与 Study 标签必须是同形状的二维数组。")
+    best_weight, best_metrics, best_score = None, None, (-float("inf"), -float("inf"))
+    # 修改：允许弱模型仅占5%，避免必须给未收敛的第二模型20%权重。
+    for weight in (0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95):
+        probabilities = weight * model_a + (1.0 - weight) * model_b
+        metrics = calculate_metrics(labels, probabilities, threshold)
+        score = (metrics["macro_auc"], -abs(weight - 0.5))
+        if np.isfinite(score[0]) and score > best_score:
+            best_weight, best_metrics, best_score = weight, metrics, score
+    if best_weight is None:
+        raise ValueError("验证集所有类别都缺少正/负样本，无法选择融合权重。")
+    return best_weight, best_metrics
+
+
 def write_submission_csv(
     subject_ids,
     study_ids,
