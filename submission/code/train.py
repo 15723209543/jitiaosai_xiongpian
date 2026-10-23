@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 import math
 import time
@@ -18,7 +19,8 @@ from settings import (
     EARLY_STOPPING_PATIENCE, EPOCHS, EXPERIMENT_NAME, GRADIENT_CLIP_NORM,
     IMAGE_SIZE, LEARNING_RATE, LEGACY_CONFIG_PATH, LEGACY_MODEL_PATH, LOSS,
     MODEL_PATH, NUM_WORKERS, RECORD_DIR, SECOND_ARCHITECTURE,
-    SECOND_LEARNING_RATE, SEED, STEM, THRESHOLD, USE_AMP, WEIGHT_DECAY,
+    SECOND_LEARNING_RATE, SECOND_FEATURE_LEARNING_RATE, SEED, STEM, THRESHOLD, USE_AMP, WEIGHT_DECAY,
+    PRETRAIN_PATH, PRETRAIN_SHA256, PRETRAIN_URL,
 )
 from utils import CLASS_NUM, ProgressReporter, TrainingLogger, choose_blend_weight
 
@@ -129,6 +131,37 @@ def load_previous_resnet(model, output=print):
     return True
 
 
+def load_public_pretrain(model, path=PRETRAIN_PATH, expected_sha256=PRETRAIN_SHA256, output=print):
+    """来源：本项目自行编写；验证官方 ImageNet 权重哈希，仅初始化 EfficientNet 特征层。"""
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError("缺少合规预训练权重: %s" % path)
+    with path.open("rb") as file:
+        actual_sha256 = hashlib.file_digest(file, "sha256").hexdigest()
+    if actual_sha256.lower() != expected_sha256.lower():
+        raise ValueError("预训练权重 SHA-256 不符: %s" % path)
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if not isinstance(state, dict):
+        raise ValueError("预训练权重必须是 PyTorch 状态字典。")
+    features = {name: value for name, value in state.items()
+                if not name.startswith("classifier.1.")}
+    missing, unexpected = model.backbone.load_state_dict(features, strict=False)
+    if set(missing) != {"classifier.1.weight", "classifier.1.bias"} or unexpected:
+        raise ValueError("预训练骨干网络的参数名称与当前 torchvision 版本不匹配。")
+    output("模型 B 已校验并载入 ImageNet-1K 公开权重: %s，SHA-256=%s" %
+           (path, actual_sha256))
+    return actual_sha256
+
+
+def create_second_optimizer(model, feature_lr=SECOND_FEATURE_LEARNING_RATE,
+                            head_lr=SECOND_LEARNING_RATE, weight_decay=WEIGHT_DECAY):
+    """来源：本项目自行编写；预训练特征层用小学习率，新十标签分类头用较大学习率。"""
+    return optim.AdamW([
+        {"params": model.backbone.features.parameters(), "lr": feature_lr},
+        {"params": model.backbone.classifier.parameters(), "lr": head_lr},
+    ], weight_decay=weight_decay)
+
+
 def batch_size_without_singleton(image_count, preferred_batch_size):
     """来源：本项目自行编写；不丢训练图片，同时避免 BatchNorm 收到单张末批。"""
     if image_count < 2 or preferred_batch_size < 2:
@@ -205,14 +238,17 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         SECOND_ARCHITECTURE: ImageModel(output_dim, DROPOUT, SECOND_ARCHITECTURE, "standard"),
     }
     load_previous_resnet(models[ARCHITECTURE])
+    pretrain_sha256 = load_public_pretrain(models[SECOND_ARCHITECTURE])
     for model in models.values():
         model.to(DEVICE)
     pos_weight = calculate_pos_weight(train_dataset) if LOSS == "weighted_bce" else None
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
-    initial_lrs = {ARCHITECTURE: LEARNING_RATE, SECOND_ARCHITECTURE: SECOND_LEARNING_RATE}
+    initial_lrs = {ARCHITECTURE: LEARNING_RATE, SECOND_ARCHITECTURE: SECOND_LEARNING_RATE,
+                   "efficientnet_b0_features": SECOND_FEATURE_LEARNING_RATE}
     optimizers = {
-        name: optim.AdamW(model.parameters(), lr=initial_lrs[name], weight_decay=WEIGHT_DECAY)
-        for name, model in models.items()
+        ARCHITECTURE: optim.AdamW(models[ARCHITECTURE].parameters(), lr=LEARNING_RATE,
+                                  weight_decay=WEIGHT_DECAY),
+        SECOND_ARCHITECTURE: create_second_optimizer(models[SECOND_ARCHITECTURE]),
     }
     schedulers = {
         name: optim.lr_scheduler.ReduceLROnPlateau(
@@ -225,9 +261,11 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     history_path = logger.path.with_suffix(".csv")
     logger.write("实验: %s | 输入=%d, device=%s, 训练图片=%d, 验证图片=%d" %
                  (EXPERIMENT_NAME, IMAGE_SIZE, DEVICE, len(train_dataset), len(valid_dataset)))
-    logger.write("两个模型独立训练，共用同一批全部训练图片；ResNet18读取旧权重，EfficientNet-B0从零开始。")
-    logger.write("AdamW | lr A=%g, B=%g, batch=%d, dropout=%g, loss=%s, augment=%s, AMP=%s" %
-                 (LEARNING_RATE, SECOND_LEARNING_RATE, train_batch_size, DROPOUT, LOSS,
+    logger.write("两个模型独立训练，共用同一批全部训练图片；ResNet18读取旧赛方数据权重，EfficientNet-B0使用 ImageNet-1K 公开权重。")
+    logger.write("模型 B 公开权重: %s | SHA-256: %s" % (PRETRAIN_URL, pretrain_sha256))
+    logger.write("AdamW | lr A=%g, B特征=%g, B分类头=%g, batch=%d, dropout=%g, loss=%s, augment=%s, AMP=%s" %
+                 (LEARNING_RATE, SECOND_FEATURE_LEARNING_RATE, SECOND_LEARNING_RATE,
+                  train_batch_size, DROPOUT, LOSS,
                   train_dataset.augment, amp_enabled))
     if train_batch_size != BATCH_SIZE:
         logger.write("训练批量由 %d 调整为 %d，仅避免单张末批；全部 %d 张图片仍会参与训练。" %
@@ -330,7 +368,10 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         if improved_combo:
             config = {
                 "experiment_name": EXPERIMENT_NAME,
-                "architectures": list(names), "stem": STEM, "pretrained": False,
+                "architectures": list(names), "stem": STEM,
+                "pretrained": {"resnet18": "赛方训练数据的既有模型参数",
+                               "efficientnet_b0": "ImageNet-1K 公开自然图像权重"},
+                "pretrain_url": PRETRAIN_URL, "pretrain_sha256": pretrain_sha256,
                 "label_names": LABEL_NAMES, "category_ids": CATEGORY_IDS,
                 "image_size": IMAGE_SIZE, "batch_size": BATCH_SIZE,
                 "train_batch_size": train_batch_size,

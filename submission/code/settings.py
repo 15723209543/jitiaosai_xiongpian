@@ -11,6 +11,7 @@ NUM_WORKERS = 2
 EPOCHS = 12
 LEARNING_RATE = 3e-5
 SECOND_LEARNING_RATE = 3e-4
+SECOND_FEATURE_LEARNING_RATE = 1e-5
 WEIGHT_DECAY = 1e-4
 DROPOUT = 0.2
 LOSS = "weighted_bce"
@@ -31,7 +32,7 @@ if IMAGE_SIZE < 32 or BATCH_SIZE < 2 or NUM_WORKERS < 0 or EPOCHS < 1:
     raise ValueError("输入尺寸至少32，批量至少2，进程数非负，轮数大于0。")
 if not 0 <= DROPOUT < 1 or not 0 < THRESHOLD < 1:
     raise ValueError("DROPOUT 必须位于 [0,1)，THRESHOLD 必须位于 (0,1)。")
-if LEARNING_RATE <= 0 or SECOND_LEARNING_RATE <= 0 or WEIGHT_DECAY < 0 or GRADIENT_CLIP_NORM <= 0 or EARLY_STOPPING_PATIENCE < 4:
+if LEARNING_RATE <= 0 or SECOND_LEARNING_RATE <= 0 or SECOND_FEATURE_LEARNING_RATE <= 0 or WEIGHT_DECAY < 0 or GRADIENT_CLIP_NORM <= 0 or EARLY_STOPPING_PATIENCE < 4:
     raise ValueError("学习率和梯度上限必须大于0，权重衰减非负，早停耐心至少4轮。")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -42,5 +43,8 @@ MODEL_PATH = MODEL_DIR / "best_dual_model.pth"
 CONFIG_PATH = MODEL_DIR / "dual_config.json"
 LEGACY_MODEL_PATH = MODEL_DIR / "best_model.pth"
 LEGACY_CONFIG_PATH = MODEL_DIR / "config.json"
-OUTPUT_CSV = SUBMISSION_DIR / "results" / "submission.csv"
+OUTPUT_CSV = SUBMISSION_DIR / "submission.csv"
 RECORD_DIR = PROJECT_ROOT / "说明文档" / "训练记录" / EXPERIMENT_NAME
+PRETRAIN_PATH = SUBMISSION_DIR / "pretrain_model" / "efficientnet_b0_rwightman-7f5810bc.pth"
+PRETRAIN_URL = "https://download.pytorch.org/models/efficientnet_b0_rwightman-7f5810bc.pth"
+PRETRAIN_SHA256 = "7f5810bc96def8f7552d5b7e68d53c4786f81167d28291b21c0d90e1fca14934"

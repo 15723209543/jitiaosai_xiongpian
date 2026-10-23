@@ -83,11 +83,9 @@ def validate_dual_checkpoint(checkpoint):
     return weight
 
 
-def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, output_csv=OUTPUT_CSV,
-            model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None):
-    """来源：原单模型预测流程复用；双模型逐图推理、Study平均后融合，只在此函数写CSV。"""
-    test_csv, image_dir = Path(test_csv), Path(image_dir)
-    output_csv, model_path, config_path = Path(output_csv), Path(model_path), Path(config_path)
+def load_predictor(model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None):
+    """来源：原预测模型加载流程复用；固定双模型权重、配置及 eval 推理状态。"""
+    model_path, config_path = Path(model_path), Path(config_path)
     if not config_path.is_file() or not model_path.is_file():
         raise FileNotFoundError(
             '双模型参数或配置不存在，请先运行 train.py；旧版单模型仍在原文件中: %s, %s' %
@@ -123,50 +121,76 @@ def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, output_csv=OUTPUT_CSV,
         models[name].to(device).eval()
     del checkpoint
 
-    test_records = load_records(test_csv, image_dir, labeled=False)
-    test_dataset = ImageDataset(test_records, image_size=int(config['image_size']), labeled=False)
-    dataloader = DataLoader(
-        test_dataset, batch_size=int(config.get('batch_size', 16)), shuffle=False,
-        num_workers=int(config.get('num_workers', NUM_WORKERS)),
-        pin_memory=device.type == 'cuda')
+    return {'models': models, 'config': config, 'blend_weight': blend_weight,
+            'device': device}
+
+
+def predict_study(records, predictor):
+    """来源：原逐图预测与 Study 概率平均逻辑复用；比赛耗时与正式预测共用此函数。"""
+    if not records:
+        raise ValueError('Study 中没有图片。')
+    device = predictor['device']
+    names = ('resnet18', 'efficientnet_b0')
+    dataset = ImageDataset(records, image_size=int(predictor['config']['image_size']), labeled=False)
+    dataloader = DataLoader(dataset, batch_size=1, shuffle=False, num_workers=0,
+                            pin_memory=device.type == 'cuda')
     predictions = {name: [] for name in names}
     subject_ids, study_ids = [], []
-    completed = 0
-    reporter = ProgressReporter('双模型预测（图片）', len(test_dataset)).start()
-    try:
-        with torch.inference_mode():
-            for batch_index, (x, batch_subjects, batch_studies) in enumerate(dataloader, start=1):
-                x = x.to(device, non_blocking=device.type == 'cuda')
-                for name in names:
-                    logits = models[name](x)
-                    predictions[name].append(torch.sigmoid(logits).cpu().numpy())
-                subject_ids.extend(map(str, batch_subjects))
-                study_ids.extend(map(str, batch_studies))
-                completed += len(x)
-                reporter.update(completed, 'batch: %d/%d' % (batch_index, len(dataloader)))
-    finally:
-        reporter.stop()
-    if not predictions[names[0]]:
-        raise ValueError('测试集中没有可预测的图片。')
+    with torch.inference_mode():
+        for x, batch_subjects, batch_studies in dataloader:
+            x = x.to(device, non_blocking=device.type == 'cuda')
+            for name in names:
+                logits = predictor['models'][name](x)
+                predictions[name].append(torch.sigmoid(logits).cpu().numpy())
+            subject_ids.extend(map(str, batch_subjects))
+            study_ids.extend(map(str, batch_studies))
     study_outputs = {
         name: aggregate_study_probabilities(
             subject_ids, study_ids, np.concatenate(predictions[name], axis=0))
         for name in names
     }
     a, b = study_outputs[names[0]], study_outputs[names[1]]
-    if a['subject_ids'] != b['subject_ids'] or a['study_ids'] != b['study_ids']:
-        raise ValueError('双模型的 Study 顺序不一致，拒绝写入答案。')
+    if (len(a['study_ids']) != 1 or a['subject_ids'] != b['subject_ids'] or
+            a['study_ids'] != b['study_ids']):
+        raise ValueError('单次推理必须仅包含一个相同的 Study。')
+    blend_weight = predictor['blend_weight']
     probabilities = blend_weight * a['probabilities'] + (1 - blend_weight) * b['probabilities']
+    return a['subject_ids'][0], a['study_ids'][0], probabilities[0]
+
+
+def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, output_csv=OUTPUT_CSV,
+            model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None):
+    """来源：原单模型预测主流程复用；只在此入口写正式提交 CSV。"""
+    predictor = load_predictor(model_path, config_path, device)
+    test_records = load_records(Path(test_csv), Path(image_dir), labeled=False)
+    studies = {}
+    for record in test_records:
+        studies.setdefault((record['subject_id'], record['study_id']), []).append(record)
+    subject_ids, study_ids, probabilities = [], [], []
+    completed = 0
+    reporter = ProgressReporter('双模型预测（图片）', len(test_records)).start()
+    try:
+        for records in studies.values():
+            subject_id, study_id, result = predict_study(records, predictor)
+            subject_ids.append(subject_id)
+            study_ids.append(study_id)
+            probabilities.append(result)
+            completed += len(records)
+            reporter.update(completed)
+    finally:
+        reporter.stop()
     row_count = write_submission_csv(
-        a['subject_ids'], a['study_ids'], probabilities, output_csv,
-        threshold=float(config.get('threshold', 0.5)), category_ids=category_ids)
+        subject_ids, study_ids, np.asarray(probabilities), output_csv,
+        threshold=float(predictor['config'].get('threshold', 0.5)),
+        category_ids=predictor['config']['category_ids'])
+    blend_weight = predictor['blend_weight']
     print('双模型预测完成，融合权重: ResNet18=%.1f, EfficientNet-B0=%.1f' %
           (blend_weight, 1 - blend_weight), flush=True)
     print('结果文件: %s' % output_csv, flush=True)
     print('测试图片: %d, Study: %d, CSV结果行: %d' %
-          (len(test_dataset), len(a['study_ids']), row_count), flush=True)
-    return {'output_csv': output_csv, 'image_count': len(test_dataset),
-            'study_count': len(a['study_ids']), 'row_count': row_count}
+          (len(test_records), len(study_ids), row_count), flush=True)
+    return {'output_csv': Path(output_csv), 'image_count': len(test_records),
+            'study_count': len(study_ids), 'row_count': row_count}
 
 
 if __name__ == '__main__':

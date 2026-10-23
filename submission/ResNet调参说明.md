@@ -1,5 +1,7 @@
 # ResNet 调参版（旧版单模型历史记录）
 
+> 旧路径和参数仅供追溯；2026-10-23 新参赛规则版用法见 [当前 README](README.md)。
+
 当前 `train.py`/`predict.py` 已改为 ResNet18 + EfficientNet-B0 双模型；本文件保留旧版单模型调参记录。新用法以 [README.md](README.md) 和 [2026双模型设计.md](../说明文档/相关文档/2026双模型设计.md) 为准；旧权重与旧配置仍保留在原路径。
 
 本目录的单模型 ResNet-18 代码从历史得分 72 的 `v1.4.1` 版本恢复；当前参数已重新训练，用户报告官网成绩为 69.76。修改 `submission/code/settings.py` 后，从项目根目录运行：

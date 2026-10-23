@@ -68,7 +68,12 @@ class ImageModel(nn.Module):
         self.backbone.fc = nn.Sequential(nn.Dropout(dropout), nn.Linear(features, output_dim))
 
     def forward(self, x):
-        """来源：课堂 CNN 的前向传播形式复用；调用所选骨干网络输出十个 logits。"""
+        """来源：课堂 CNN 前向传播复用；EfficientNet 修改为 ImageNet 预训练所需归一化。"""
+        if self.architecture == "efficientnet_b0":
+            # 数据集仍按旧 CNN 的 0.5/0.5 归一化供 ResNet 使用；此处仅为第二模型恢复 [0,1] 再转换。
+            mean = x.new_tensor((0.485, 0.456, 0.406)).view(1, 3, 1, 1)
+            std = x.new_tensor((0.229, 0.224, 0.225)).view(1, 3, 1, 1)
+            x = (x * 0.5 + 0.5 - mean) / std
         return self.backbone(x)
 
 

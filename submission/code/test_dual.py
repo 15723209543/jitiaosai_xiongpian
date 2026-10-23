@@ -19,6 +19,49 @@ TEST_TEMP_ROOT.mkdir(exist_ok=True)
 
 
 class DualModelTests(unittest.TestCase):
+    def test_pretrained_features_use_lower_lr_than_new_ten_label_head(self):
+        """来源：本项目自行编写；防止新分类头的较大学习率破坏 ImageNet 特征层。"""
+        from train import create_second_optimizer
+
+        model = ImageModel(architecture="efficientnet_b0")
+        optimizer = create_second_optimizer(model, feature_lr=1e-5, head_lr=3e-4,
+                                            weight_decay=1e-4)
+        self.assertEqual([group["lr"] for group in optimizer.param_groups], [1e-5, 3e-4])
+        feature_ids = {id(parameter) for parameter in model.backbone.features.parameters()}
+        head_ids = {id(parameter) for parameter in model.backbone.classifier.parameters()}
+        self.assertEqual({id(parameter) for parameter in optimizer.param_groups[0]["params"]}, feature_ids)
+        self.assertEqual({id(parameter) for parameter in optimizer.param_groups[1]["params"]}, head_ids)
+
+    def test_public_imagenet_weight_initializes_second_backbone_only(self):
+        """来源：本项目自行编写；发现训练误把第二模型从零开始或覆盖十类分类头。"""
+        from settings import PRETRAIN_PATH, PRETRAIN_SHA256
+        from train import load_public_pretrain
+
+        model = ImageModel(architecture="efficientnet_b0")
+        before_head = model.backbone.classifier[-1].weight.detach().clone()
+        source = torch.load(PRETRAIN_PATH, map_location="cpu", weights_only=True)
+        loaded_hash = load_public_pretrain(model, PRETRAIN_PATH, PRETRAIN_SHA256, output=lambda _: None)
+        self.assertEqual(loaded_hash, PRETRAIN_SHA256)
+        self.assertTrue(torch.equal(model.backbone.features[0][0].weight, source["features.0.0.weight"]))
+        self.assertTrue(torch.equal(model.backbone.classifier[-1].weight, before_head))
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            load_public_pretrain(model, PRETRAIN_PATH, "0" * 64, output=lambda _: None)
+
+    def test_imagenet_backbone_receives_imagenet_normalization_without_changing_resnet(self):
+        """来源：本项目自行编写；防止预训练网络仍接收课堂的0.5均值方差输入。"""
+        identity = torch.nn.Identity()
+        efficientnet = ImageModel(architecture="efficientnet_b0")
+        efficientnet.backbone = identity
+        resnet = ImageModel(architecture="resnet18")
+        resnet.backbone = identity
+        sample = torch.zeros(1, 3, 2, 2)
+        expected = [(0.5 - mean) / std for mean, std in zip(
+            (0.485, 0.456, 0.406), (0.229, 0.224, 0.225))]
+        result = efficientnet(sample)
+        for index, value in enumerate(expected):
+            self.assertAlmostEqual(float(result[0, index, 0, 0]), value, places=5)
+        self.assertTrue(torch.equal(resnet(sample), sample))
+
     def test_efficientnet_has_ten_logits(self):
         """来源：本项目自行编写；防止第二模型仍输出 ImageNet 的1000类。"""
         torch.set_num_threads(1)
