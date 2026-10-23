@@ -8,7 +8,8 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from model import ImageDataset, ImageModel
 from utils import ProgressReporter, aggregate_study_probabilities, calculate_metrics, load_records, write_submission_csv
-from settings import DATA_ROOT, MODEL_PATH, CONFIG_PATH, OUTPUT_CSV, NUM_WORKERS
+from settings import (DATA_ROOT, MODEL_PATH, CONFIG_PATH, OUTPUT_CSV, NUM_WORKERS,
+                      LEGACY_MODEL_PATH, LEGACY_CONFIG_PATH)
 
 TEST_CSV = DATA_ROOT / 'test.csv'
 TEST_IMAGE_DIR = DATA_ROOT / 'test'
@@ -83,33 +84,52 @@ def validate_dual_checkpoint(checkpoint):
     return weight
 
 
-def load_predictor(model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None):
-    """来源：原预测模型加载流程复用；固定双模型权重、配置及 eval 推理状态。"""
+def load_predictor(model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None,
+                   legacy_model_path=LEGACY_MODEL_PATH, legacy_config_path=LEGACY_CONFIG_PATH):
+    """来源：原预测模型加载流程复用；双模型缺席时读取已训练的旧单模型。"""
     model_path, config_path = Path(model_path), Path(config_path)
-    if not config_path.is_file() or not model_path.is_file():
-        raise FileNotFoundError(
-            '双模型参数或配置不存在，请先运行 train.py；旧版单模型仍在原文件中: %s, %s' %
-            (model_path, config_path))
+    has_dual_model, has_dual_config = model_path.is_file(), config_path.is_file()
+    if has_dual_model != has_dual_config:
+        raise FileNotFoundError('双模型参数与配置只有一个存在，拒绝混用: %s, %s' %
+                                (model_path, config_path))
+    use_dual = has_dual_model
+    if not use_dual:
+        model_path, config_path = Path(legacy_model_path), Path(legacy_config_path)
+        if not model_path.is_file() or not config_path.is_file():
+            raise FileNotFoundError('双模型尚未训练，且旧单模型参数或配置不存在: %s, %s' %
+                                    (model_path, config_path))
     with config_path.open('r', encoding='utf-8') as file:
         config = json.load(file)
     names = ('resnet18', 'efficientnet_b0')
     category_ids = list(config.get('category_ids') or [])
     expected_columns = ['Subject_id', 'Study_id', 'Predict_class', 'Probability']
-    if (config.get('architectures') != list(names) or
-            len(config.get('label_names') or []) != 10 or
+    if (len(config.get('label_names') or []) != 10 or
             category_ids != list(range(1, 11)) or
             config.get('submission_columns') != expected_columns or
             config.get('checkpoint_file') != model_path.name):
-        raise ValueError('双模型配置的网络、标签顺序、参数文件名或2026提交字段不一致。')
+        raise ValueError('模型配置的标签顺序、参数文件名或2026提交字段不一致。')
+
+    device = torch.device(device) if device is not None else torch.device(
+        'cuda' if torch.cuda.is_available() else 'cpu')
+    if device.type == 'cuda':
+        torch.backends.cudnn.benchmark = True
+    if not use_dual:
+        if config.get('architecture') != 'resnet18' or config.get('stem') not in {'standard', 'small'}:
+            raise ValueError('旧单模型配置不是可用的 ResNet18。')
+        model = ImageModel(10, float(config.get('dropout', 0.2)), 'resnet18',
+                           config['stem'])
+        model.load_state_dict(torch.load(model_path, map_location='cpu', weights_only=True), strict=True)
+        model.to(device).eval()
+        return {'models': {'resnet18': model}, 'config': config,
+                'blend_weight': 1.0, 'device': device}
+
+    if config.get('architectures') != list(names):
+        raise ValueError('双模型配置的网络结构不一致。')
 
     checkpoint = torch.load(model_path, map_location='cpu', weights_only=True)
     blend_weight = validate_dual_checkpoint(checkpoint)
     if abs(blend_weight - float(config.get('blend_weight', -1))) > 1e-6:
         raise ValueError('双模型参数与配置的融合权重不一致。')
-    device = torch.device(device) if device is not None else torch.device(
-        'cuda' if torch.cuda.is_available() else 'cpu')
-    if device.type == 'cuda':
-        torch.backends.cudnn.benchmark = True
     models = {
         'resnet18': ImageModel(10, float(config.get('dropout', 0.2)), 'resnet18',
                                config.get('stem', 'standard')),
@@ -130,7 +150,7 @@ def predict_study(records, predictor):
     if not records:
         raise ValueError('Study 中没有图片。')
     device = predictor['device']
-    names = ('resnet18', 'efficientnet_b0')
+    names = tuple(predictor['models'])
     dataset = ImageDataset(records, image_size=int(predictor['config']['image_size']), labeled=False)
     dataloader = DataLoader(dataset, batch_size=1, shuffle=False, num_workers=0,
                             pin_memory=device.type == 'cuda')
@@ -149,26 +169,33 @@ def predict_study(records, predictor):
             subject_ids, study_ids, np.concatenate(predictions[name], axis=0))
         for name in names
     }
-    a, b = study_outputs[names[0]], study_outputs[names[1]]
-    if (len(a['study_ids']) != 1 or a['subject_ids'] != b['subject_ids'] or
-            a['study_ids'] != b['study_ids']):
+    a = study_outputs[names[0]]
+    if len(a['study_ids']) != 1:
         raise ValueError('单次推理必须仅包含一个相同的 Study。')
-    blend_weight = predictor['blend_weight']
-    probabilities = blend_weight * a['probabilities'] + (1 - blend_weight) * b['probabilities']
+    probabilities = a['probabilities']
+    if len(names) == 2:
+        b = study_outputs[names[1]]
+        if a['subject_ids'] != b['subject_ids'] or a['study_ids'] != b['study_ids']:
+            raise ValueError('双模型的 Study 顺序不一致。')
+        weight = predictor['blend_weight']
+        probabilities = weight * probabilities + (1 - weight) * b['probabilities']
     return a['subject_ids'][0], a['study_ids'][0], probabilities[0]
 
 
 def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, output_csv=OUTPUT_CSV,
-            model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None):
+            model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None,
+            legacy_model_path=LEGACY_MODEL_PATH, legacy_config_path=LEGACY_CONFIG_PATH):
     """来源：原单模型预测主流程复用；只在此入口写正式提交 CSV。"""
-    predictor = load_predictor(model_path, config_path, device)
+    predictor = load_predictor(model_path, config_path, device,
+                               legacy_model_path, legacy_config_path)
     test_records = load_records(Path(test_csv), Path(image_dir), labeled=False)
     studies = {}
     for record in test_records:
         studies.setdefault((record['subject_id'], record['study_id']), []).append(record)
     subject_ids, study_ids, probabilities = [], [], []
     completed = 0
-    reporter = ProgressReporter('双模型预测（图片）', len(test_records)).start()
+    stage = '双模型预测（图片）' if len(predictor['models']) == 2 else '单模型预测（图片）'
+    reporter = ProgressReporter(stage, len(test_records)).start()
     try:
         for records in studies.values():
             subject_id, study_id, result = predict_study(records, predictor)
@@ -184,8 +211,11 @@ def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, output_csv=OUTPUT_CSV,
         threshold=float(predictor['config'].get('threshold', 0.5)),
         category_ids=predictor['config']['category_ids'])
     blend_weight = predictor['blend_weight']
-    print('双模型预测完成，融合权重: ResNet18=%.1f, EfficientNet-B0=%.1f' %
-          (blend_weight, 1 - blend_weight), flush=True)
+    if len(predictor['models']) == 2:
+        print('双模型预测完成，融合权重: ResNet18=%.1f, EfficientNet-B0=%.1f' %
+              (blend_weight, 1 - blend_weight), flush=True)
+    else:
+        print('单模型预测完成：读取现有 ResNet18 参数。', flush=True)
     print('结果文件: %s' % output_csv, flush=True)
     print('测试图片: %d, Study: %d, CSV结果行: %d' %
           (len(test_records), len(study_ids), row_count), flush=True)

@@ -1,11 +1,13 @@
 """新增参赛规则合同测试；只使用临时图片与随机未训练参数。"""
 
 import csv
+import io
 import json
 import shutil
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import torch
@@ -20,6 +22,43 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 class RulesTests(unittest.TestCase):
+    def test_predict_uses_legacy_weights_when_dual_training_has_not_finished(self):
+        """来源：本项目自行编写；双模型未训练时仍能用完整单模型参数生成十类结果。"""
+        torch.set_num_threads(1)
+        with tempfile.TemporaryDirectory(dir=TEST_TEMP_ROOT) as temp_dir:
+            root = Path(temp_dir)
+            image_dir = root / "test" / "subject_1" / "study_1"
+            image_dir.mkdir(parents=True)
+            Image.new("RGB", (32, 32), (120,) * 3).save(image_dir / "pic_1.png")
+            test_csv = root / "test.csv"
+            with test_csv.open("w", encoding="utf-8", newline="") as file:
+                writer = csv.writer(file)
+                writer.writerow(["Dicom_id", "Subject_id", "Study_id"])
+                writer.writerow(["pic_1", "subject_1", "study_1"])
+            legacy_model = root / "best_model.pth"
+            torch.save(ImageModel(architecture="resnet18").state_dict(), legacy_model)
+            legacy_config = root / "config.json"
+            legacy_config.write_text(json.dumps({
+                "architecture": "resnet18", "stem": "standard", "image_size": 32,
+                "batch_size": 2, "dropout": 0.2, "threshold": 0.5,
+                "label_names": [str(i) for i in range(10)],
+                "category_ids": list(range(1, 11)),
+                "checkpoint_file": "best_model.pth",
+                "submission_columns": ["Subject_id", "Study_id", "Predict_class", "Probability"],
+            }), encoding="utf-8")
+            terminal = io.StringIO()
+            with redirect_stdout(terminal):
+                result = predict(test_csv, root / "test", root / "submission.csv",
+                                 root / "missing_dual.pth", root / "missing_dual.json",
+                                 torch.device("cpu"), legacy_model_path=legacy_model,
+                                 legacy_config_path=legacy_config)
+            with (root / "submission.csv").open(encoding="utf-8", newline="") as file:
+                rows = list(csv.DictReader(file))
+            self.assertEqual(result["study_count"], 1)
+            self.assertEqual(result["row_count"], 10)
+            self.assertEqual([int(row["Predict_class"]) for row in rows], list(range(1, 11)))
+            self.assertIn("单模型预测（图片）", terminal.getvalue())
+
     def test_cost_uses_only_the_two_sample_folders(self):
         """来源：本项目自行编写；计时只处理抽样单图，不依赖完整测试清单。"""
         from cost import run_cost
