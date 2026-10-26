@@ -1,0 +1,21 @@
+实验: dual_resnet18_efficientnet_b0 | 输入=224, device=cuda:0, 训练图片=30344, 验证图片=1422
+两个模型独立训练，共用同一批全部训练图片；初始化=已有双模型最佳权重；EfficientNet-B0源于 ImageNet-1K 公开权重。
+模型 B 公开权重: https://download.pytorch.org/models/efficientnet_b0_rwightman-7f5810bc.pth | SHA-256: 7f5810bc96def8f7552d5b7e68d53c4786f81167d28291b21c0d90e1fca14934
+AdamW | lr A=3e-05, B特征=1e-05, B分类头=0.0003, batch=16, dropout=0.2, loss=weighted_bce, augment=True, AMP=True
+训练 loss 为weighted_bce；验证 loss 为普通 BCE。
+pos_weight: [5.739497661590576, 4.848762512207031, 4.794512748718262, 3.4976160526275635, 2.902344226837158, 2.104344367980957, 2.090830087661743, 1.8780118227005005, 1.8899590969085693, 1.182761549949646]
+resnet18 参数量: 11181642
+efficientnet_b0 参数量: 4020358
+指标记录: C:\Users\27616\Desktop\胸片题\说明文档\训练记录\dual_resnet18_efficientnet_b0\训练记录_20261026_222313_358455.csv
+本次训练从 epoch 1 重新计数；仅加载上次最佳模型权重和 AUROC，不继承旧轮次或优化器状态。
+双模型验证（图片） 开始，进度: 0/1422, A acc=待计算, B acc=待计算
+双模型验证（图片） 进行中，进度: 0/1422, A acc=待计算, B acc=待计算, time: 20.02s
+双模型验证（图片） 进行中，进度: 1408/1422, A loss=0.38026, acc=0.82734 | B loss=0.36499, acc=0.83104（图片级累计）, time: 40.02s
+epoch 0 | resnet18 验证 loss=0.37909, acc=0.81595, auc=0.75405076, f1=0.33780
+epoch 0 | efficientnet_b0 验证 loss=0.36416, acc=0.82165, auc=0.77381981, f1=0.39674
+epoch 0 | 双模型融合 acc=0.82841, auc=0.77909244, f1=0.37842, ResNet权重=0.5（仅基线，不保存）
+已有双模型参数的验证 AUROC=0.77906962；新结果必须同时超过该值和 epoch 0 基线才覆盖。
+训练 epoch 1/30（图片） 开始，进度: 0/30344, A acc=待计算, B acc=待计算
+训练 epoch 1/30（图片） 进行中，进度: 0/30344, A acc=待计算, B acc=待计算, time: 20.00s
+训练 epoch 1/30（图片） 进行中，进度: 848/30344, A loss=0.48045, acc=0.86108 | B loss=0.43692, acc=0.86521（图片级累计）, time: 40.00s
+训练 epoch 1/30（图片） 进行中，进度: 3024/30344, A loss=0.48121, acc=0.86822 | B loss=0.43874, acc=0.87206（图片级累计）, time: 60.02s

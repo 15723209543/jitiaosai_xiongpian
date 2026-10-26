@@ -51,23 +51,12 @@
   ],
   "checkpoint_file": "best_dual_model.pth",
   "blend_weight": 0.5,
-  "best_epoch": 9,
   "best_macro_auc": 0.7790696199437421,
   "best_macro_f1": 0.3784203374686709,
-  "best_individual_epochs": {
-    "resnet18": 5,
-    "efficientnet_b0": 9
-  },
   "best_individual_auc": {
     "resnet18": 0.7540553700840281,
     "efficientnet_b0": 0.7738384460048316
   },
-  "baseline_individual_auc": {
-    "resnet18": 0.5008247355613777,
-    "efficientnet_b0": 0.5004094010111739
-  },
-  "baseline_ensemble_auc": 0.5024958776789403,
-  "previous_saved_ensemble_auc": null,
   "per_class_auc": [
     0.6875249500998004,
     0.8284342736897481,
@@ -105,7 +94,6 @@
   "gradient_clip_norm": 5.0,
   "seed": 0,
   "early_stopping_patience": 5,
-  "max_epochs": 12,
   "selection_metric": "study_macro_auc",
   "saved_at": "2026-10-24T01:26:48-07:00"
 }

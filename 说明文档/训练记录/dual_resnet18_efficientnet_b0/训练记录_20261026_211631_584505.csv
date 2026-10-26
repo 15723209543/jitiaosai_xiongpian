@@ -1,0 +1,2 @@
+epoch,resnet_train_loss,efficientnet_train_loss,resnet_train_accuracy,efficientnet_train_accuracy,resnet_valid_loss,efficientnet_valid_loss,resnet_valid_accuracy,efficientnet_valid_accuracy,resnet_valid_auc,efficientnet_valid_auc,ensemble_accuracy,ensemble_auc,ensemble_f1,resnet_blend_weight
+1,0.47235670684982406,0.44545824328796424,0.8677102557342473,0.8672719483258634,0.36134747148566104,0.35904438829287866,0.8335273573923166,0.8259604190919674,0.7484661318718402,0.7725057380352961,0.8282887077997672,0.7791180948232694,0.37829594739679395,0.5
