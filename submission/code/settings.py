@@ -52,14 +52,17 @@ SUBMISSION_DIR = Path(__file__).resolve().parents[1]
 
 
 def resolve_data_root(project_root=PROJECT_ROOT):
-    """兼容原 cxr_first 目录和当前工作区的 dataset；环境变量可显式指定。"""
+    """从代码所在项目向上定位官方数据；也可用环境变量指定。"""
+    project_root = Path(project_root)
     override = os.environ.get("CXR_DATA_ROOT")
     if override:
-        return Path(override).expanduser().resolve()
-    project_root = Path(project_root)
-    candidates = [project_root / "cxr_first", project_root / "dataset"]
-    # 修改：旧版 pathlib 的 parents 不支持切片；逐级取 parent 兼容不同 Python 解释器。
-    candidates.extend(parent / "dataset" for parent in (project_root.parent, project_root.parent.parent))
+        data_path = Path(override).expanduser()
+        # 修改：相对路径以项目根目录为基准，与从 PyCharm 或终端启动的位置无关。
+        return (data_path if data_path.is_absolute() else project_root / data_path).resolve()
+    # 修改：兼容数据目录在项目内、项目旁或上两级；不用旧版 pathlib 不支持的切片。
+    roots = (project_root, project_root.parent, project_root.parent.parent)
+    candidates = [root / name for root in roots for name in ("cxr_first", "dataset")]
+    candidates.extend(roots)
     for candidate in candidates:
         if all((candidate / name).is_file() for name in ("train.csv", "valid.csv", "test.csv")):
             return candidate

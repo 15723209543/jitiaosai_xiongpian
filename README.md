@@ -23,14 +23,16 @@
 │  ├─ cost.py                         # 规则第 7 条耗时核验
 │  ├─ 模型核验材料与数据申明清单.xlsx
 │  ├─ submission.csv                  # 官网已核实 73.51 分的双模型 CSV
-│  ├─ submission_joint.csv            # 三模型实验 CSV；没有已核实官网分数
-│  └─ results/                        # 旧结果与 69.76 分历史 CSV
-└─ 说明文档/                       # 设计、操作与训练记录
+│  └─ README.md                       # 核验包筛选与操作说明
+└─ 说明文档/                       # 设计、操作、训练记录和实验归档
+   └─ 实验归档/                   # 旧评分结果、未评分的三模型输出
 ```
 
 ## 运行顺序
 
 使用符合赛事要求的 Python 3.12、PyTorch 2.10.0、torchvision 0.25.0 环境，最好有 CUDA GPU。从项目根目录运行：
+
+代码按 `submission/code/settings.py` 的实际位置确定项目根目录，不依赖 PyCharm 的工作目录。默认寻找项目内或相邻目录的 `cxr_first/`、`dataset/`（目录内须有 `train.csv`、`valid.csv`、`test.csv`）；若数据放在其他位置，可设置 `CXR_DATA_ROOT` 为绝对路径，或设置相对于项目根目录的路径，例如 `cxr_first`。项目搬家后无需修改源码中的盘符。
 
 ```powershell
 python submission/code/train.py           # 继续训练双模型；不改写提交 CSV
@@ -43,7 +45,7 @@ python submission/cost.py pictures_100 pictures_5
 
 两个训练入口都先验证 epoch 0 基线，再逐轮打印进度、训练损失和验证 Macro-AUROC；只在各自验证成绩严格提高时保存最佳参数，不写答案 CSV。现有双模型与 ConvNeXt 都会从各自最佳参数继续训练，避免重复从头开始。训练日志见 `说明文档/训练记录/`。
 
-`predict.py` 优先读取完整双模型参数，写入 `submission/submission.csv`。三模型方案仅作为实验，运行 `predict_joint.py` 会写到独立的 `submission_joint.csv`，不会替换已评分最高的 CSV。评分文件对 2218 张图生成 1414 个 Study、14140 条数据行；每个 Study 都有 1—10 类完整概率。没有测试集标签，不能报告测试准确率。
+`predict.py` 优先读取完整双模型参数，写入 `submission/submission.csv`。三模型方案仅作为实验，运行 `predict_joint.py` 会写到 `说明文档/实验归档/submission_joint.csv`，不会替换已评分最高的 CSV。评分文件对 2218 张图生成 1414 个 Study、14140 条数据行；每个 Study 都有 1—10 类完整概率。没有测试集标签，不能报告测试准确率。
 
 `cost.py` 使用与 `predict.py` 相同的模型加载和推理函数，只对主办方给的 100 张抽样图片做单图 batch=1 串行三轮计时，另以 5 张预热。若本地存在完整官方测试清单和图片，它会在计时之外按正式多视图 Study 逻辑核对新 `submission.csv`；缺少完整测试集时明确报告“无法核对”，绝不虚报 0 差异。两种结果必须分开理解：多视图 Study 的平均概率不能由抽中的一张图单独重现，此处需向主办方确认第 7 条的逐一比对口径。平均单张上限为 **100 秒**，最终以指定硬件复测为准。
 

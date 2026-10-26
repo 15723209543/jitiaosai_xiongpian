@@ -30,6 +30,6 @@ Macro-F1 为 `0.4257506`，模型权重本身未再次改写。
 | ResNet18 + EfficientNet-B0 | `dual_resnet18_efficientnet_b0/训练记录_20261024_001614_072975.*` | 9 | 0.77906962 | `submission/model/best_dual_model.pth` | `submission (2).csv` 与当前 `submission/submission.csv` SHA-256 相同；截图为 **73.51** |
 | ConvNeXt-Tiny 单模型 | `single_convnext_tiny/训练记录_20261025_014837_803617.*` | 4 | 0.78335870 | `submission/model/single_convnext_tiny/best_model.pth` | 单模型文件未见已评分证据；不能把 69.76 归给它 |
 
-另有 `submission/results/submission_20261025_69_76.csv`，与用户下载的 `submission (3).csv` 哈希相同，截图为 **69.76**；它不是上述 73.51 分默认文件。`submission/submission_joint.csv` 是三模型验证选择融合权重的实验输出，验证 Macro-AUROC 0.79054541，但没有对应官网成绩记录。官网分数与本地 AUROC 口径不同，不能相互代替。
+另有 `说明文档/实验归档/历史评分结果/submission_20261025_69_76.csv`，与用户下载的 `submission (3).csv` 哈希相同，截图为 **69.76**；它不是上述 73.51 分默认文件。`说明文档/实验归档/submission_joint.csv` 是三模型验证选择融合权重的实验输出，验证 Macro-AUROC 0.79054541，但没有对应官网成绩记录。官网分数与本地 AUROC 口径不同，不能相互代替。
 
 两次日志共同显示过拟合：双模型中的 ResNet18 训练准确率到第 12 轮达到约 0.977，但验证 AUROC 从第 5 轮的约 0.754 下降到约 0.705；ConvNeXt 的验证 AUROC 在第 4 轮 0.7834 达峰，第 9 轮降到约 0.7578。因此后续优化先从已有最佳权重续训、降低 ConvNeXt 续训学习率，并继续严格按独立 valid 的 Study Macro-AUROC 保存，不能凭训练损失或增加轮数声称提升到 0.80。新方案尚未训练，目标值须由用户后续实测。

@@ -1,6 +1,6 @@
 # submission：2026 胸片题当前代码与核验材料
 
-本目录按《比赛参赛规则_胸片题.pdf》的核验材料结构组织。当前默认 `submission.csv` 对应 `model/best_dual_model.pth` 与 `dual_config.json`，与下载的 `submission (2).csv` 哈希一致，截图显示官网成绩 **73.51**。`results/submission_20261025_69_76.csv` 对应另一份已评分 69.76 的历史结果。三模型 `submission_joint.csv` 只有验证集指标，没有已核实官网成绩，不能当作更高分替换默认文件。
+本目录按《比赛参赛规则_胸片题.pdf》的核验材料结构组织。当前默认 `submission.csv` 对应 `model/best_dual_model.pth` 与 `dual_config.json`，与下载的 `submission (2).csv` 哈希一致，截图显示官网成绩 **73.51**。历史 69.76 分结果和未评分的三模型输出已移至 `../说明文档/实验归档/`，不能替换默认文件。
 
 ## 文件职责
 
@@ -10,7 +10,7 @@
 | `code/train.py` | 双模型从已有最佳参数续训，先验证基线、逐轮比较并保存；不生成 CSV |
 | `code/train_single.py` | ConvNeXt-Tiny 从已有最佳参数以更小学习率续训；不生成 CSV |
 | `code/predict.py` | 默认双模型预测；只在运行时覆盖评分 CSV |
-| `code/predict_joint.py` | 三模型实验推理，输出单独的 `submission_joint.csv`，不覆盖已评分文件 |
+| `code/predict_joint.py` | 三模型实验推理，输出到 `../说明文档/实验归档/submission_joint.csv`，不覆盖已评分文件 |
 | `code/utils.py` | 官方 CSV 读取、多标签解析、Study 聚合、指标、四列表写出和终端进度 |
 | `code/settings.py` | 当前实验参数与相对项目根目录的数据/模型路径 |
 | `code/requirements.txt` | 官方要求的 Python 包版本 |
@@ -24,6 +24,8 @@
 ## 训练与预测
 
 从项目根目录运行：
+
+训练与预测的数据目录由 `code/settings.py` 根据代码位置确定，支持项目根目录或相邻目录中的 `cxr_first/`、`dataset/`。如需显式指定，设置环境变量 `CXR_DATA_ROOT`；相对值始终相对项目根目录，不随 PyCharm 的工作目录变化。
 
 ```powershell
 python submission/code/train.py
@@ -55,6 +57,6 @@ python submission/cost.py pictures_100 pictures_5
 └─ submission.csv       # 必须是所提交权重/代码对应、且经确认的历史最高分 CSV
 ```
 
-不要把 `cxr_first/`、`.idea/`、测试缓存、历史 `results/` 或训练中断文件打入最终材料包。当前最高分 CSV 对应双模型权重与配置；最终材料只需双模型、EfficientNet 原始预训练权重及对应许可证，**不要把旧单模型和未评分的 ConvNeXt 实验权重混进最高分核验包**。训练得到新成绩后，应重新运行预测和计时，并核对权重、CSV、核验表和 500MB 限额；不得直接宣称训练后新模型仍有 73.51 分。
+不要把 `cxr_first/`、`.idea/`、测试缓存、`../说明文档/实验归档/` 或训练中断文件打入最终材料包。仓库中 `code/test_*.py`、`code/train_single.py`、`code/predict_joint.py` 和 `code/settings.py` 保留供开发与复现实验；核验 ZIP 只放实际推理依赖的代码。当前最高分 CSV 对应双模型权重与配置；最终材料只需双模型、EfficientNet 原始预训练权重及对应许可证，**不要把旧单模型和未评分的 ConvNeXt 实验权重混进最高分核验包**。训练得到新成绩后，应重新运行预测和计时，并核对权重、CSV、核验表和 500MB 限额；不得直接宣称训练后新模型仍有 73.51 分。
 
-同目录单元测试可运行 `python -m unittest discover -s submission/code -p "test_*.py" -v`；只使用临时合成图片，不会训练或覆盖正式 CSV。旧单模型实验记录见 [ResNet调参说明.md](ResNet调参说明.md)，当前调整与规则核对见 [新规程适配方案](../说明文档/相关文档/2026新规程适配方案.md)。
+同目录单元测试可运行 `python -m unittest discover -s submission/code -p "test_*.py" -v`；只使用临时合成图片，不会训练或覆盖正式 CSV。旧单模型实验记录见 [ResNet调参说明.md](../说明文档/相关文档/ResNet调参说明.md)，当前调整与规则核对见 [新规程适配方案](../说明文档/相关文档/2026新规程适配方案.md)。

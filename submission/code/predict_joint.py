@@ -20,7 +20,7 @@ from utils import (ProgressReporter, aggregate_study_probabilities, calculate_me
                    load_records, write_submission_csv)
 
 CONVNEXT_PATH = cfg.MODEL_DIR / "single_convnext_tiny/best_model.pth"
-OUTPUT_PATH = cfg.SUBMISSION_DIR / "submission_joint.csv"
+OUTPUT_PATH = cfg.PROJECT_ROOT / "说明文档" / "实验归档" / "submission_joint.csv"
 MODEL_NAMES = ("resnet18", "efficientnet_b0", "convnext_tiny")
 
 
