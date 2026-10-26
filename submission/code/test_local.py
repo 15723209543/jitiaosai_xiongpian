@@ -14,7 +14,7 @@ from utils import is_lfs_pointer
 
 class LocalStartupTests(unittest.TestCase):
     def test_data_search_supports_path_parents_without_slice(self):
-        """旧版 pathlib.parents 不能切片时，仍应找到上级官方数据目录。"""
+        """旧版 pathlib.parents 不能切片时，仍应找到同级官方数据目录。"""
         class LegacyParents:
             def __init__(self, path):
                 self.path = path
@@ -40,7 +40,7 @@ class LocalStartupTests(unittest.TestCase):
             root = Path(folder)
             project = root / "nested" / "project"
             project.mkdir(parents=True)
-            dataset = self.make_dataset(root / "dataset")
+            dataset = self.make_dataset(project / "dataset")
             with patch.object(settings, "Path", LegacyPath), patch.dict(os.environ):
                 os.environ.pop("CXR_DATA_ROOT", None)
                 self.assertEqual(settings.resolve_data_root(project), dataset)
@@ -51,17 +51,29 @@ class LocalStartupTests(unittest.TestCase):
             (root / (split + ".csv")).touch()
         return root
 
-    def test_finds_dataset_outside_nested_project(self):
+    def test_finds_dataset_beside_submission(self):
         with tempfile.TemporaryDirectory() as folder:
             workspace = Path(folder)
-            project = workspace / "imported" / "project"
+            project = workspace / "project"
             project.mkdir(parents=True)
-            data = self.make_dataset(workspace / "dataset")
+            (project / "submission").mkdir()
+            data = self.make_dataset(project / "dataset")
             with patch.dict(os.environ):
                 os.environ.pop("CXR_DATA_ROOT", None)
                 self.assertEqual(resolve_data_root(project), data)
                 official = self.make_dataset(project / "cxr_first")
                 self.assertEqual(resolve_data_root(project), official)
+
+    def test_does_not_load_unrelated_parent_dataset(self):
+        """项目同级没有数据时，不得误读上级其他项目的数据。"""
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = Path(folder)
+            project = workspace / "project"
+            project.mkdir(parents=True)
+            self.make_dataset(workspace / "dataset")
+            with patch.dict(os.environ):
+                os.environ.pop("CXR_DATA_ROOT", None)
+                self.assertEqual(resolve_data_root(project), project / "cxr_first")
 
     def test_explicit_dataset_override_takes_priority(self):
         with tempfile.TemporaryDirectory() as folder:

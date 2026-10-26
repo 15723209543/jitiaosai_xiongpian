@@ -59,10 +59,8 @@ def resolve_data_root(project_root=PROJECT_ROOT):
         data_path = Path(override).expanduser()
         # 修改：相对路径以项目根目录为基准，与从 PyCharm 或终端启动的位置无关。
         return (data_path if data_path.is_absolute() else project_root / data_path).resolve()
-    # 修改：兼容数据目录在项目内、项目旁或上两级；不用旧版 pathlib 不支持的切片。
-    roots = (project_root, project_root.parent, project_root.parent.parent)
-    candidates = [root / name for root in roots for name in ("cxr_first", "dataset")]
-    candidates.extend(roots)
+    # 修改：数据集与 submission 同级，只查当前项目；不向上误选别的项目数据。
+    candidates = [project_root / "cxr_first", project_root / "dataset"]
     for candidate in candidates:
         if all((candidate / name).is_file() for name in ("train.csv", "valid.csv", "test.csv")):
             return candidate

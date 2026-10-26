@@ -32,7 +32,7 @@
 
 使用符合赛事要求的 Python 3.12、PyTorch 2.10.0、torchvision 0.25.0 环境，最好有 CUDA GPU。从项目根目录运行：
 
-代码按 `submission/code/settings.py` 的实际位置确定项目根目录，不依赖 PyCharm 的工作目录。默认寻找项目内或相邻目录的 `cxr_first/`、`dataset/`（目录内须有 `train.csv`、`valid.csv`、`test.csv`）；若数据放在其他位置，可设置 `CXR_DATA_ROOT` 为绝对路径，或设置相对于项目根目录的路径，例如 `cxr_first`。项目搬家后无需修改源码中的盘符。
+代码按 `submission/code/settings.py` 的实际位置确定项目根目录，不依赖 PyCharm 的工作目录。数据集须与 `submission/` 同级，目录名为 `cxr_first/`（或 `dataset/`），其中须有 `train.csv`、`valid.csv`、`test.csv` 及相应图片目录；不会向上查找其他项目的数据。若目录另有名称，可设置 `CXR_DATA_ROOT` 为绝对路径，或设置相对于项目根目录的路径。项目搬家后无需修改源码中的盘符。训练入口是 `train.py`，不是 `settings.py`；若老师电脑仍显示 `parents[:2]`，说明当地代码尚未更新到当前提交。
 
 ```powershell
 python submission/code/train.py           # 继续训练双模型；不改写提交 CSV
