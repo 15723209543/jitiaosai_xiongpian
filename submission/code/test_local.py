@@ -7,11 +7,44 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import settings
 from settings import resolve_data_root
 from utils import is_lfs_pointer
 
 
 class LocalStartupTests(unittest.TestCase):
+    def test_data_search_supports_path_parents_without_slice(self):
+        """旧版 pathlib.parents 不能切片时，仍应找到上级官方数据目录。"""
+        class LegacyParents:
+            def __init__(self, path):
+                self.path = path
+
+            def __getitem__(self, index):
+                if isinstance(index, slice):
+                    raise TypeError("'< ' not supported between instances of 'slice' and 'int'")
+                return self.path.parents[index]
+
+        class LegacyPath:
+            def __init__(self, path):
+                self.path = Path(path)
+                self.parents = LegacyParents(self.path)
+
+            def __truediv__(self, name):
+                return self.path / name
+
+            @property
+            def parent(self):
+                return self.path.parent
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            project = root / "nested" / "project"
+            project.mkdir(parents=True)
+            dataset = self.make_dataset(root / "dataset")
+            with patch.object(settings, "Path", LegacyPath), patch.dict(os.environ):
+                os.environ.pop("CXR_DATA_ROOT", None)
+                self.assertEqual(settings.resolve_data_root(project), dataset)
+
     def make_dataset(self, root):
         root.mkdir(parents=True)
         for split in ("train", "valid", "test"):

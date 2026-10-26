@@ -19,7 +19,7 @@ python submission/code/train_single.py
 | 图片 | RGB，224×224；整体缩放，无中心裁剪 |
 | 训练增强 | 轻微亮度/对比度扰动；约 25% 批次使用 MixUp（alpha=0.2），不裁剪；验证和预测无随机增强 |
 | Batch size | 8 |
-| 最大轮数 | 10 |
+| 最大轮数 | 30；验证 AUROC 连续 5 轮不提升时仍会提前停止 |
 | 优化器 | AdamW，weight_decay=1e-4 |
 | 预训练骨干及末端 LayerNorm 学习率 | 首次 1e-5；现有最佳参数续训 3e-6 |
 | 新十标签分类头学习率 | 首次 1e-4；现有最佳参数续训 3e-5 |

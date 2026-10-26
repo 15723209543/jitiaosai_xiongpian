@@ -13,7 +13,7 @@ IMAGE_SIZE = 224
 BATCH_SIZE = int(os.environ.get("CXR_BATCH_SIZE", "8" if SINGLE_ARCHITECTURE == "convnext_tiny" else "16"))
 NUM_WORKERS = int(os.environ.get("CXR_NUM_WORKERS", "2"))
 NUM_THREADS = int(os.environ.get("CXR_NUM_THREADS", str(min(8, os.cpu_count() or 1))))
-EPOCHS = int(os.environ.get("CXR_EPOCHS", "10" if SINGLE_ARCHITECTURE == "convnext_tiny" else "12"))
+EPOCHS = int(os.environ.get("CXR_EPOCHS", "30"))
 LEARNING_RATE = 3e-5
 SCRATCH_LEARNING_RATE = 1e-4
 SECOND_LEARNING_RATE = 3e-4
@@ -58,7 +58,8 @@ def resolve_data_root(project_root=PROJECT_ROOT):
         return Path(override).expanduser().resolve()
     project_root = Path(project_root)
     candidates = [project_root / "cxr_first", project_root / "dataset"]
-    candidates.extend(parent / "dataset" for parent in project_root.parents[:2])
+    # 修改：旧版 pathlib 的 parents 不支持切片；逐级取 parent 兼容不同 Python 解释器。
+    candidates.extend(parent / "dataset" for parent in (project_root.parent, project_root.parent.parent))
     for candidate in candidates:
         if all((candidate / name).is_file() for name in ("train.csv", "valid.csv", "test.csv")):
             return candidate
