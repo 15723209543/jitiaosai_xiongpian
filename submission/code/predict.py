@@ -27,9 +27,11 @@ def evaluate_models(models, valid_dataset, batch_size=16, device=None, threshold
     criterion = nn.BCEWithLogitsLoss()
     predictions = {name: [] for name in models}
     losses = {name: 0.0 for name in models}
+    correct = {name: 0 for name in models}  # 修改：进度中实时显示已完成图片的十标签准确率。
     subject_ids, study_ids, labels = [], [], []
     completed = 0
-    reporter = ProgressReporter('双模型验证（图片）', len(valid_dataset), output=output).start()
+    reporter = ProgressReporter('双模型验证（图片）', len(valid_dataset), output=output,
+                                initial_detail='A acc=待计算, B acc=待计算').start()
     try:
         with torch.inference_mode():
             for x, y, batch_subjects, batch_studies in dataloader:
@@ -38,12 +40,17 @@ def evaluate_models(models, valid_dataset, batch_size=16, device=None, threshold
                 for name, model in models.items():
                     logits = model(x)
                     losses[name] += criterion(logits, y).item() * len(y)
-                    predictions[name].append(torch.sigmoid(logits).cpu().numpy())
+                    probabilities = torch.sigmoid(logits)
+                    correct[name] += ((probabilities >= threshold) == (y >= 0.5)).sum().item()
+                    predictions[name].append(probabilities.cpu().numpy())
                 labels.append(y.cpu().numpy())
                 subject_ids.extend(map(str, batch_subjects))
                 study_ids.extend(map(str, batch_studies))
                 completed += len(y)
-                reporter.update(completed)
+                reporter.update(completed, 'A loss=%.5f, acc=%.5f | B loss=%.5f, acc=%.5f（图片级累计）' %
+                                (losses['resnet18'] / completed, correct['resnet18'] / (completed * y.shape[1]),
+                                 losses['efficientnet_b0'] / completed,
+                                 correct['efficientnet_b0'] / (completed * y.shape[1])))
     finally:
         reporter.stop()
     if not labels:

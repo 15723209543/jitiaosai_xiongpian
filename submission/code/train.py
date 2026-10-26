@@ -312,14 +312,16 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                 name, models[name], baseline_metrics[name],
                 baseline_studies["probabilities"][name], 0, best):
             raise RuntimeError("训练前 %s 验证 AUROC 无效，无法建立比较基线。" % name)
-        logger.write("epoch 0 | %s 验证 loss=%.5f, auc=%.8f, f1=%.5f" %
-                     (name, baseline_metrics[name]["loss"], baseline_metrics[name]["macro_auc"],
+        logger.write("epoch 0 | %s 验证 loss=%.5f, acc=%.5f, auc=%.8f, f1=%.5f" %
+                     (name, baseline_metrics[name]["loss"], baseline_metrics[name]["accuracy"],
+                      baseline_metrics[name]["macro_auc"],
                       baseline_metrics[name]["macro_f1"]))
     baseline_weight, baseline_combo = choose_blend_weight(
         baseline_studies["labels"], best[names[0]]["probabilities"],
         best[names[1]]["probabilities"], THRESHOLD)
-    logger.write("epoch 0 | 双模型融合 auc=%.8f, f1=%.5f, ResNet权重=%.1f（仅基线，不保存）" %
-                 (baseline_combo["macro_auc"], baseline_combo["macro_f1"], baseline_weight))
+    logger.write("epoch 0 | 双模型融合 acc=%.5f, auc=%.8f, f1=%.5f, ResNet权重=%.1f（仅基线，不保存）" %
+                 (baseline_combo["accuracy"], baseline_combo["macro_auc"],
+                  baseline_combo["macro_f1"], baseline_weight))
 
     saved_before_training = read_existing_dual_score(MODEL_PATH, CONFIG_PATH, IMAGE_SIZE)
     if math.isfinite(saved_before_training):
@@ -330,8 +332,9 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     fields = ["epoch", "resnet_train_loss", "efficientnet_train_loss",
               "resnet_train_accuracy", "efficientnet_train_accuracy",
               "resnet_valid_loss", "efficientnet_valid_loss",
+              "resnet_valid_accuracy", "efficientnet_valid_accuracy",
               "resnet_valid_auc", "efficientnet_valid_auc",
-              "ensemble_auc", "ensemble_f1", "resnet_blend_weight"]
+              "ensemble_accuracy", "ensemble_auc", "ensemble_f1", "resnet_blend_weight"]
     for epoch in range(1, EPOCHS + 1):
         started = time.time()
         for model in models.values():
@@ -340,7 +343,8 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         total_correct = {name: 0 for name in names}
         total_samples = total_labels = 0
         reporter = ProgressReporter("训练 epoch %d/%d（图片）" % (epoch, EPOCHS),
-                                    len(train_dataset), output=logger.write).start()
+                                    len(train_dataset), output=logger.write,
+                                    initial_detail="A acc=待计算, B acc=待计算").start()
         try:
             for x, y, _subjects, _studies in dataloader:
                 x = x.to(DEVICE, non_blocking=DEVICE.type == "cuda")
@@ -363,9 +367,11 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                                             (y >= 0.5)).sum().item()
                 total_samples += len(y)
                 total_labels += y.numel()
-                reporter.update(total_samples, "A loss=%.5f, B loss=%.5f" %
+                reporter.update(total_samples, "A loss=%.5f, acc=%.5f | B loss=%.5f, acc=%.5f（图片级累计）" %
                                 (total_loss[names[0]] / total_samples,
-                                 total_loss[names[1]] / total_samples))
+                                 total_correct[names[0]] / total_labels,
+                                 total_loss[names[1]] / total_samples,
+                                 total_correct[names[1]] / total_labels))
         finally:
             reporter.stop()
 
@@ -381,8 +387,8 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                 schedulers[name].step(score)
             updated = keep_individual_best(name, models[name], metrics[name],
                                            studies["probabilities"][name], epoch, best)
-            logger.write("epoch %d | %s 本轮 auc=%.8f, 上次最佳 auc=%.8f, 本轮 f1=%.5f，%s" %
-                         (epoch, name, score, previous, metrics[name]["macro_f1"],
+            logger.write("epoch %d | %s 本轮 acc=%.5f, auc=%.8f, 上次最佳 auc=%.8f, 本轮 f1=%.5f，%s" %
+                         (epoch, name, metrics[name]["accuracy"], score, previous, metrics[name]["macro_f1"],
                           "更新该模型参数" if updated else "保留该模型最佳参数"))
             logger.write("%s 各类 AUC: %s" % (name, metrics[name]["per_class_auc"]))
 
@@ -437,8 +443,11 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
             "efficientnet_train_accuracy": total_correct[names[1]] / total_labels,
             "resnet_valid_loss": metrics[names[0]]["loss"],
             "efficientnet_valid_loss": metrics[names[1]]["loss"],
+            "resnet_valid_accuracy": metrics[names[0]]["accuracy"],
+            "efficientnet_valid_accuracy": metrics[names[1]]["accuracy"],
             "resnet_valid_auc": metrics[names[0]]["macro_auc"],
             "efficientnet_valid_auc": metrics[names[1]]["macro_auc"],
+            "ensemble_accuracy": combo["accuracy"],
             "ensemble_auc": combo["macro_auc"], "ensemble_f1": combo["macro_f1"],
             "resnet_blend_weight": blend_weight,
         }
@@ -450,8 +459,9 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         logger.write("epoch %d/%d | A loss=%.5f, acc=%.5f | B loss=%.5f, acc=%.5f" %
                      (epoch, EPOCHS, record["resnet_train_loss"], record["resnet_train_accuracy"],
                       record["efficientnet_train_loss"], record["efficientnet_train_accuracy"]))
-        logger.write("双模型 | 本轮最佳权重融合 auc=%.8f, 上次已保存 auc=%s, f1=%.5f, A权重=%.1f，%s | %.1fs" %
-                     (combo["macro_auc"], "无" if not math.isfinite(previous_combo) else "%.8f" % previous_combo,
+        logger.write("双模型 | 本轮最佳权重融合 acc=%.5f, auc=%.8f, 上次已保存 auc=%s, f1=%.5f, A权重=%.1f，%s | %.1fs" %
+                     (combo["accuracy"], combo["macro_auc"],
+                      "无" if not math.isfinite(previous_combo) else "%.8f" % previous_combo,
                       combo["macro_f1"], blend_weight,
                       "已更新双模型PTH" if improved_combo else "保留原双模型PTH",
                       time.time() - started))

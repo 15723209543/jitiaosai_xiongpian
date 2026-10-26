@@ -38,7 +38,7 @@ python submission/code/predict.py         # 仅需生成新双模型 CSV 时执�
 python submission/cost.py pictures_100 pictures_5
 ```
 
-`train.py` 先验证 epoch 0 基线，再逐轮打印进度、训练损失和验证 Macro-AUROC；仅当验证成绩严格提高时保存最佳参数，不写答案 CSV。默认最多 30 轮，连续 5 轮无提升提前停止。训练日志见 `说明文档/训练记录/`。
+`train.py` 先验证 epoch 0 基线，再逐轮打印进度、累计图片级 ACC/损失，以及整轮 Study 级验证 ACC、Macro-AUROC；仅当验证 AUROC 严格提高时保存最佳参数，ACC 不作为更新依据，不写答案 CSV。默认最多 30 轮，连续 5 轮无提升提前停止。训练日志见 `说明文档/训练记录/`。
 
 `predict.py` 读取双模型参数，写入 `submission/submission.csv`。当前评分文件对应 2218 张图、1414 个 Study、14140 条数据行；每个 Study 都有 1—10 类完整概率。没有测试集标签，不能报告测试准确率。
 

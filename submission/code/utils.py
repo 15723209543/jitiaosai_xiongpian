@@ -125,7 +125,7 @@ class ProgressReporter:
     """来源：本项目自行编写；慢批次期间也定时输出阶段、进度和耗时。"""
 
     # 1. 保存当前阶段的真实状态。
-    def __init__(self, stage, total, interval=20.0, output=print):
+    def __init__(self, stage, total, interval=20.0, output=print, initial_detail=""):
         """来源：本项目自行编写；默认每20秒报告一次，低于用户要求的30秒。"""
 
         self.stage = str(stage)
@@ -133,7 +133,7 @@ class ProgressReporter:
         self.interval = float(interval)
         self.output = output
         self.completed = 0
-        self.detail = ""
+        self.detail = str(initial_detail)
         self.started_at = None
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
@@ -147,7 +147,8 @@ class ProgressReporter:
             raise RuntimeError("进度报告器已经启动。")
         self.started_at = time.monotonic()
         self.stop_event.clear()
-        self.output("%s 开始，进度: 0/%d" % (self.stage, self.total))
+        suffix = (", " + self.detail) if self.detail else ""
+        self.output("%s 开始，进度: 0/%d%s" % (self.stage, self.total, suffix))
         self.thread = threading.Thread(target=self._run, name="progress-reporter", daemon=True)
         self.thread.start()
         return self
