@@ -1,0 +1,29 @@
+{
+  "generated_at": "2026-10-24T05:43:13-07:00",
+  "architecture": [
+    "resnet18",
+    "efficientnet_b0"
+  ],
+  "model_path": "model/best_dual_model.pth",
+  "model_sha256": "7727734c7bacdda4abc0b16f10a17b5cce8958a3026bade8738ee0b79bcccd02",
+  "config_sha256": "6c703b6c5c56a188394e2aa5b9867355845594deae54389d08d8f563dc2d5414",
+  "training_log": "../说明文档/训练记录/dual_resnet18_efficientnet_b0/训练记录_20261024_001614_072975.log",
+  "best_epoch": 9,
+  "best_individual_epochs": {
+    "resnet18": 5,
+    "efficientnet_b0": 9
+  },
+  "validation_macro_auc": 0.7790696199437421,
+  "validation_macro_f1": 0.3784203374686709,
+  "resnet_blend_weight": 0.5,
+  "inference_device": "cpu",
+  "precision": "fp32",
+  "torch_version": "2.14.1+cu130",
+  "test_image_count": 2218,
+  "test_study_count": 1414,
+  "csv_row_count": 14140,
+  "csv_path": "submission.csv",
+  "csv_sha256": "b332d7b7293ed297452bb279c25d153f20986f6e150ad869b40f590697853933",
+  "previous_csv_backup": "results/submission.csv",
+  "validation": "Exact test Study coverage; 10 unique categories each; probabilities finite in [0,1]"
+}

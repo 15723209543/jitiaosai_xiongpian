@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 from model import ImageDataset, ImageModel
-from utils import ProgressReporter, aggregate_study_probabilities, calculate_metrics, load_records, write_submission_csv
+from utils import ProgressReporter, aggregate_study_probabilities, calculate_metrics, load_records, write_submission_csv, is_lfs_pointer
 from settings import (DATA_ROOT, MODEL_PATH, CONFIG_PATH, OUTPUT_CSV, NUM_WORKERS,
                       LEGACY_MODEL_PATH, LEGACY_CONFIG_PATH)
 
@@ -114,6 +114,8 @@ def load_predictor(model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None,
     if device.type == 'cuda':
         torch.backends.cudnn.benchmark = True
     if not use_dual:
+        if is_lfs_pointer(model_path):
+            raise FileNotFoundError('旧单模型文件只是 Git LFS 指针。请先训练生成双模型，或下载实际旧模型权重: %s' % model_path)
         if config.get('architecture') != 'resnet18' or config.get('stem') not in {'standard', 'small'}:
             raise ValueError('旧单模型配置不是可用的 ResNet18。')
         model = ImageModel(10, float(config.get('dropout', 0.2)), 'resnet18',
@@ -184,10 +186,12 @@ def predict_study(records, predictor):
 
 def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, output_csv=OUTPUT_CSV,
             model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None,
-            legacy_model_path=LEGACY_MODEL_PATH, legacy_config_path=LEGACY_CONFIG_PATH):
+            legacy_model_path=LEGACY_MODEL_PATH, legacy_config_path=LEGACY_CONFIG_PATH,
+            predictor=None):
     """来源：原单模型预测主流程复用；只在此入口写正式提交 CSV。"""
-    predictor = load_predictor(model_path, config_path, device,
-                               legacy_model_path, legacy_config_path)
+    if predictor is None:
+        predictor = load_predictor(model_path, config_path, device,
+                                   legacy_model_path, legacy_config_path)
     test_records = load_records(Path(test_csv), Path(image_dir), labeled=False)
     studies = {}
     for record in test_records:
@@ -215,7 +219,7 @@ def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, output_csv=OUTPUT_CSV,
         print('双模型预测完成，融合权重: ResNet18=%.1f, EfficientNet-B0=%.1f' %
               (blend_weight, 1 - blend_weight), flush=True)
     else:
-        print('单模型预测完成：读取现有 ResNet18 参数。', flush=True)
+        print('单模型预测完成：%s。' % next(iter(predictor['models'])), flush=True)
     print('结果文件: %s' % output_csv, flush=True)
     print('测试图片: %d, Study: %d, CSV结果行: %d' %
           (len(test_records), len(study_ids), row_count), flush=True)

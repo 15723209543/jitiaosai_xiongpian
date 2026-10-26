@@ -1,0 +1,17 @@
+单模型=convnext_tiny | device=cuda:0 | torch=2.14.1+cu130 | 输入=[batch,3,224,224]
+数据=<数据目录> | train=30344张 | valid=1422张 | 日志=<项目根目录>/说明文档/训练记录/single_convnext_tiny/训练记录_20261025_014407_892497.log
+GPU=NVIDIA GeForce RTX 5060 Laptop GPU | CUDA=13.0
+已校验并载入 ConvNeXt-Tiny ImageNet-1K 权重：<项目根目录>/submission/pretrain_model/convnext_tiny-983f1562.pth | SHA-256=983f1562536e84ff750a1576fb08e54de751dbf2e17c0d8a4a13704341fdcd3d
+AdamW | 学习率=[1e-05, 0.0001] | batch=8 | AMP=True | 最大轮数=20 | 初始化=ImageNet-1K
+模型=<项目根目录>/submission/model/single_convnext_tiny/best_model.pth | 每轮指标=<项目根目录>/说明文档/训练记录/single_convnext_tiny/训练记录_20261025_014407_892497.csv
+单模型训练 epoch 1/20（图片） 开始，进度: 0/30344
+单模型训练 epoch 1/20（图片） 进行中，进度: 72/30344, loss=0.84302, time: 20.00s
+单模型训练 epoch 1/20（图片） 进行中，进度: 1280/30344, loss=0.64721, time: 40.00s
+单模型训练 epoch 1/20（图片） 进行中，进度: 2536/30344, loss=0.63157, time: 60.00s
+单模型训练 epoch 1/20（图片） 进行中，进度: 3776/30344, loss=0.61669, time: 80.00s
+单模型训练 epoch 1/20（图片） 进行中，进度: 5040/30344, loss=0.60875, time: 100.00s
+单模型训练 epoch 1/20（图片） 进行中，进度: 6272/30344, loss=0.60330, time: 120.00s
+单模型训练 epoch 1/20（图片） 进行中，进度: 7488/30344, loss=0.59910, time: 140.00s
+单模型训练 epoch 1/20（图片） 进行中，进度: 8688/30344, loss=0.59344, time: 160.00s
+单模型训练 epoch 1/20（图片） 进行中，进度: 9928/30344, loss=0.59119, time: 180.00s
+单模型训练 epoch 1/20（图片） 进行中，进度: 11144/30344, loss=0.58680, time: 200.00s

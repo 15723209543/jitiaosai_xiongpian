@@ -1,23 +1,25 @@
 # submission：2026 胸片题当前代码与核验材料
 
-本目录的代码版本已依据项目根目录《比赛参赛规则_胸片题.pdf》更新。**当前没有完成训练的 `best_dual_model.pth`、`dual_config.json`；2026-10-23 的 `submission.csv` 是用旧单模型重新预测的评分文件。** `results/submission.csv` 是旧版备份，`model/best_model.pth` 和 `config.json` 是该评分文件对应的模型。最终核验材料须按实际使用的单模型版本重新填写，不能直接把计划中的双模型声明打包。
+本目录按《比赛参赛规则_胸片题.pdf》的核验材料结构组织。当前默认 `submission.csv` 对应 `model/best_dual_model.pth` 与 `dual_config.json`，与下载的 `submission (2).csv` 哈希一致，截图显示官网成绩 **73.51**。`results/submission_20261025_69_76.csv` 对应另一份已评分 69.76 的历史结果。三模型 `submission_joint.csv` 只有验证集指标，没有已核实官网成绩，不能当作更高分替换默认文件。
 
 ## 文件职责
 
 | 位置 | 作用 |
 |---|---|
-| `code/model.py` | 胸片读取、缩放、训练期轻微亮度/对比度增强；ResNet18 与 EfficientNet-B0 十标签网络 |
-| `code/train.py` | 用官方 train 训练、独立 valid 验证；校验 ImageNet 权重哈希；按验证 Macro-AUROC 保存双模型最佳参数 |
-| `code/predict.py` | 优先读取双模型；未训练双模型时使用已训练的旧单模型，按 Study 汇总并生成评分 CSV |
+| `code/model.py` | 胸片读取、完整缩放（不裁剪）、训练期轻微亮度/对比度增强；三个十标签网络 |
+| `code/train.py` | 双模型从已有最佳参数续训，先验证基线、逐轮比较并保存；不生成 CSV |
+| `code/train_single.py` | ConvNeXt-Tiny 从已有最佳参数以更小学习率续训；不生成 CSV |
+| `code/predict.py` | 默认双模型预测；只在运行时覆盖评分 CSV |
+| `code/predict_joint.py` | 三模型实验推理，输出单独的 `submission_joint.csv`，不覆盖已评分文件 |
 | `code/utils.py` | 官方 CSV 读取、多标签解析、Study 聚合、指标、四列表写出和终端进度 |
 | `code/settings.py` | 当前实验参数与相对项目根目录的数据/模型路径 |
 | `code/requirements.txt` | 官方要求的 Python 包版本 |
 | `cost.py` | 复用 `predict.py` 的加载和推理函数；5 张预热、100 张单图、3 轮 batch=1 计时，完整 Study 的 CSV 核对另行进行 |
-| `pretrain_model/` | 官方公开的 ImageNet-1K EfficientNet-B0 原始权重、来源及实际 SHA-256 |
-| `licenses/` | torchvision BSD-3-Clause 与上游 timm Apache-2.0 许可证全文 |
+| `pretrain_model/` | EfficientNet-B0 与 ConvNeXt-Tiny 公开 ImageNet-1K 原始权重、来源和哈希 |
+| `licenses/` | 对应的 torchvision、timm 和 ConvNeXt 许可证原文 |
 | `模型核验材料与数据申明清单.xlsx` | 规程附录 A 的 A1–A6 与数据/验证声明；训练后仍须核对模型与耗时 |
-| `model/` | 原单模型权重保留；新训练成功后新增 `best_dual_model.pth`、`dual_config.json` |
-| `submission.csv` | 当前单模型重新预测版；未来双模型训练完成后再次运行才会变成双模型版 |
+| `model/` | 原单模型、已完成双模型和 ConvNeXt-Tiny 实验参数；最终材料只取实际用到的模型 |
+| `submission.csv` | 官网已确认 73.51 分的双模型结果；训练不会覆盖它 |
 
 ## 训练与预测
 
@@ -25,15 +27,17 @@
 
 ```powershell
 python submission/code/train.py
-python submission/code/predict.py
+$env:CXR_SINGLE_MODEL = 'convnext_tiny'
+python submission/code/train_single.py
+python submission/code/predict.py  # 只在需要生成新评分 CSV 时运行
 python submission/cost.py pictures_100 pictures_5
 ```
 
-训练使用 `cxr_first/train.csv`、`train/`，验证使用 `cxr_first/valid.csv`、`valid/`，均为官方数据。验证集不并入训练。ResNet18 若检测到结构匹配的旧权重便热启动；EfficientNet-B0 必须读取 `pretrain_model/efficientnet_b0_rwightman-7f5810bc.pth` 并核对 SHA-256，特征层学习率低于新分类头。两个模型独立更新；在训练前先验证，之后按 `settings.py` 的轮次上限训练并分别与自身最佳 AUROC 比较，再以验证集 Study 级融合 AUROC 决定是否保存双模型参数。连续 5 轮融合不提升则早停。训练进度约每 20 秒打印一次，日志保存在 `../说明文档/训练记录/dual_resnet18_efficientnet_b0/`。
+训练使用官方 `train.csv/train/`，验证只用 `valid.csv/valid/`。现有模型从对应最佳比赛权重续训；初次训练才读取原始 ImageNet 权重并校验哈希。训练前打印 epoch 0 验证结果，之后每轮打印损失与 Study 级 AUROC，只有严格超过之前最佳才更新参数，连续 5 轮不提升早停。训练进度约每 20 秒输出，记录在 `../说明文档/训练记录/`。原始双模型训练至第 9 轮取得验证 AUROC 0.7791；ConvNeXt 至第 4 轮取得 0.7834，之后继续训练均出现回落，故续训调低学习率。**新代码尚未训练，不能宣称达到 0.80。**
 
-推理只用已训练好的固定权重、`eval` 和 FP32；不读取测试标签、不估计测试集先验或归一化统计量。`predict.py` 对每张图使用确定性预处理，同一 Study 的多图平均；只有完整双模型权重存在时才融合。2026-10-23 已用现有单模型重新生成 `submission/submission.csv`，四列依次为 `Subject_id,Study_id,Predict_class,Probability`，1414 个 Study 共 14140 条数据行；0.5 阈值不删除低概率行。
+推理只用固定权重、`eval` 和 FP32；不读测试标签、不拟合测试集统计量。默认双模型 `submission.csv` 四列依次为 `Subject_id,Study_id,Predict_class,Probability`，1414 个 Study 共 14140 条数据行。按照已评分成功的文件，每个 Study 固定写十类完整概率，0.5 阈值不删行。三模型实验输出单独文件，不会覆盖默认结果。
 
-当前 `deepStudy` 环境经检查为 CPU 版 PyTorch，双模型完整训练会很慢；ImageNet 权重主要改善初始化与收敛机会，**不会把 CPU 变成 GPU**。建议安装与本机显卡兼容且符合赛事版本要求的 CUDA 环境再正式训练。新模型本地 AUROC、官网成绩与指定硬件耗时均未验证，不作保证。
+当前本机环境未发现可用于正式训练的 CUDA；公开 ImageNet 权重不会使 CPU 训练变快。正式续训请使用 GPU、Python 3.12、PyTorch 2.10.0 与 torchvision 0.25.0；新代码的本地 AUROC、官网得分和指定硬件耗时仍须实测。
 
 ## 最终材料包
 
@@ -51,6 +55,6 @@ python submission/cost.py pictures_100 pictures_5
 └─ submission.csv       # 必须是所提交权重/代码对应、且经确认的历史最高分 CSV
 ```
 
-不要把 `cxr_first/`、`.idea/`、测试缓存、旧版 `results/submission.csv` 或训练中断的临时文件打入最终材料包。**今天的评分 CSV 对应旧单模型 `model/best_model.pth` 和 `config.json`；核验表里的双模型预训练声明属于未来方案，不能原样用作今天的单模型材料。** 若以后双模型训练结束，应重新运行 `predict.py` 和 `cost.py`，确认 CSV 与新权重一致。单图计时与多视图 Study 的最终结果不是同一个统计单位，第 7 条的逐一比对方式尚需主办方澄清。最后核验模型必要文件解压后合计不超过 500MB，填写实际文件清单。
+不要把 `cxr_first/`、`.idea/`、测试缓存、历史 `results/` 或训练中断文件打入最终材料包。当前最高分 CSV 对应双模型权重与配置；最终材料只需双模型、EfficientNet 原始预训练权重及对应许可证，**不要把旧单模型和未评分的 ConvNeXt 实验权重混进最高分核验包**。训练得到新成绩后，应重新运行预测和计时，并核对权重、CSV、核验表和 500MB 限额；不得直接宣称训练后新模型仍有 73.51 分。
 
 同目录单元测试可运行 `python -m unittest discover -s submission/code -p "test_*.py" -v`；只使用临时合成图片，不会训练或覆盖正式 CSV。旧单模型实验记录见 [ResNet调参说明.md](ResNet调参说明.md)，当前调整与规则核对见 [新规程适配方案](../说明文档/相关文档/2026新规程适配方案.md)。

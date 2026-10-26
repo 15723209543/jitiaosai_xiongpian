@@ -1,0 +1,11 @@
+当前已评分最高版本：双模型；官网截图成绩 73.51。
+以下路径相对于本清单所在目录，仅列出当前最高分模型推理及预训练核验所需文件。
+
+model/best_dual_model.pth | 61170651 字节 | SHA-256 7727734c7bacdda4abc0b16f10a17b5cce8958a3026bade8738ee0b79bcccd02
+model/dual_config.json | 2531 字节 | SHA-256 6c703b6c5c56a188394e2aa5b9867355845594deae54389d08d8f563dc2d5414
+pretrain_model/efficientnet_b0_rwightman-7f5810bc.pth | 21444401 字节 | SHA-256 7f5810bc96def8f7552d5b7e68d53c4786f81167d28291b21c0d90e1fca14934
+
+合计 82617583 字节，低于规则所列 500MB 限额。
+submission.csv | SHA-256 b332d7b7293ed297452bb279c25d153f20986f6e150ad869b40f590697853933
+
+另存的旧单模型和 ConvNeXt 实验模型不属于当前最高分核验包；若重新训练并采用新模型，须重新计算本清单、核验表和 CSV 哈希，并在规定硬件实测 cost.py。

@@ -23,6 +23,12 @@ IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
 CLASS_NUM = 10
 
 
+def is_lfs_pointer(path):
+    """识别尚未下载实际权重的 Git LFS 文本指针。"""
+    with Path(path).open("rb") as file:
+        return file.read(128).startswith(b"version https://git-lfs.github.com/spec/v1\n")
+
+
 class TrainingLogger:
     """来源：本项目自行编写；同时把训练信息打印到终端并保留到项目文档。"""
 

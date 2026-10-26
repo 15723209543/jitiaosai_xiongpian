@@ -1,0 +1,76 @@
+{
+  "generated_at": "2026-10-25T03:31:05-07:00",
+  "models": [
+    "resnet18",
+    "efficientnet_b0",
+    "convnext_tiny"
+  ],
+  "weights": {
+    "resnet18": 0.22499999999999998,
+    "efficientnet_b0": 0.22499999999999998,
+    "convnext_tiny": 0.55
+  },
+  "weight_selection": "valid Study Macro-AUROC",
+  "validation_metrics": {
+    "macro_auc": 0.7905454137285793,
+    "macro_f1": 0.38755780707111215,
+    "accuracy": 0.8385331781140861,
+    "per_class_auc": [
+      0.7028443113772455,
+      0.8315907148023937,
+      0.7462163752072304,
+      0.7212017550382985,
+      0.8704885460495558,
+      0.7674834733336647,
+      0.7759728640557656,
+      0.725762515395204,
+      0.8960190060357005,
+      0.8678745759907338
+    ],
+    "per_class_f1": [
+      0.0,
+      0.273972602739726,
+      0.22429906542056074,
+      0.05194805194805195,
+      0.5562913907284768,
+      0.41739130434782606,
+      0.4688995215311005,
+      0.4539614561027837,
+      0.7177814029363785,
+      0.7110332749562172
+    ],
+    "valid_auc_classes": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "excluded_auc_classes": []
+  },
+  "device": "cuda:0",
+  "precision": "fp32",
+  "torch_version": "2.14.1+cu130",
+  "image_size": 224,
+  "batch_size": 8,
+  "test_images": 2218,
+  "study_count": 1414,
+  "csv_rows": 14140,
+  "csv_sha256": "3ad4c1f048b822a0cc9fa33b5c3b61a8c8a0b23e947dbb9463e5b812e830e87e",
+  "checkpoints": [
+    {
+      "path": "model/best_dual_model.pth",
+      "sha256": "7727734c7bacdda4abc0b16f10a17b5cce8958a3026bade8738ee0b79bcccd02"
+    },
+    {
+      "path": "model/single_convnext_tiny/best_model.pth",
+      "sha256": "5ec7c0412f791d9ecb509637c23b2228d59bcf04c1152f77ec6b73835465e559"
+    }
+  ],
+  "dual_config_sha256": "6c703b6c5c56a188394e2aa5b9867355845594deae54389d08d8f563dc2d5414"
+}

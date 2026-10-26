@@ -18,6 +18,14 @@ __pycache__/
 /.superpowers/
 /submission/model/*.tmp
 /submission/model/*.backup
+/submission/model/**/*.tmp
+/submission/pretrain_model/*.part
+
+# 本地数据和账号文件不进入公开仓库
+/dataset/
+/.github-push/
+.env
+.env.*
 
 # PDF 临时渲染预览
 /*_render_check/

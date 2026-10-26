@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset
-from torchvision.models import efficientnet_b0, resnet18, resnet34, resnet50
+from torchvision.models import convnext_tiny, efficientnet_b0, resnet18, resnet34, resnet50
 from torchvision.transforms import ColorJitter, Compose, Normalize, Resize, ToTensor
 
 from utils import CLASS_NUM, load_records, read_image
@@ -45,13 +45,21 @@ def create_dataset(train_csv, valid_csv, train_image_dir, valid_image_dir, image
 
 class ImageModel(nn.Module):
     def __init__(self, output_dim=CLASS_NUM, dropout=0.2, architecture="resnet18", stem="standard"):
-        """来源：原 ResNet 实现复用；新增 EfficientNet-B0 作为独立的第二个十标签网络。"""
+        """Torchvision 骨干网络，分类头改为十个独立标签。"""
         super().__init__()
         builders = {"resnet18": resnet18, "resnet34": resnet34, "resnet50": resnet50}
-        if architecture not in {*builders, "efficientnet_b0"} or stem not in {"standard", "small"}:
+        if architecture not in {*builders, "efficientnet_b0", "convnext_tiny"} or stem not in {"standard", "small"}:
             raise ValueError("不支持的网络结构或输入端类型。")
         self.architecture = architecture
         self.stem = stem
+        if architecture == "convnext_tiny":
+            if stem != "standard":
+                raise ValueError("ConvNeXt-Tiny 只支持 standard 输入端。")
+            self.backbone = convnext_tiny(weights=None)
+            features = self.backbone.classifier[-1].in_features
+            # 保留预训练的 LayerNorm，只替换末端千分类线性层。
+            self.backbone.classifier[-1] = nn.Sequential(nn.Dropout(dropout), nn.Linear(features, output_dim))
+            return
         if architecture == "efficientnet_b0":
             if stem != "standard":
                 raise ValueError("EfficientNet-B0 只支持 standard 输入端。")
@@ -68,8 +76,8 @@ class ImageModel(nn.Module):
         self.backbone.fc = nn.Sequential(nn.Dropout(dropout), nn.Linear(features, output_dim))
 
     def forward(self, x):
-        """来源：课堂 CNN 前向传播复用；EfficientNet 修改为 ImageNet 预训练所需归一化。"""
-        if self.architecture == "efficientnet_b0":
+        """ImageNet 骨干使用对应归一化，兼容原有 ResNet 输入。"""
+        if self.architecture in {"efficientnet_b0", "convnext_tiny"}:
             # 数据集仍按旧 CNN 的 0.5/0.5 归一化供 ResNet 使用；此处仅为第二模型恢复 [0,1] 再转换。
             mean = x.new_tensor((0.485, 0.456, 0.406)).view(1, 3, 1, 1)
             std = x.new_tensor((0.229, 0.224, 0.225)).view(1, 3, 1, 1)

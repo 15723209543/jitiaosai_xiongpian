@@ -13,16 +13,16 @@ import torch.optim as optim
 from torch.utils.data import DataLoader
 
 from model import ImageModel, create_dataset
-from predict import evaluate_models, validate_dual_checkpoint
+from predict import evaluate_models, load_predictor, validate_dual_checkpoint
 from settings import (
     ARCHITECTURE, AUGMENT, BATCH_SIZE, CONFIG_PATH, DATA_ROOT, DROPOUT,
     EARLY_STOPPING_PATIENCE, EPOCHS, EXPERIMENT_NAME, GRADIENT_CLIP_NORM,
-    IMAGE_SIZE, LEARNING_RATE, LEGACY_CONFIG_PATH, LEGACY_MODEL_PATH, LOSS,
-    MODEL_PATH, NUM_WORKERS, RECORD_DIR, SECOND_ARCHITECTURE,
+    IMAGE_SIZE, LEARNING_RATE, SCRATCH_LEARNING_RATE, LEGACY_CONFIG_PATH, LEGACY_MODEL_PATH, LOSS,
+    MODEL_PATH, NUM_WORKERS, NUM_THREADS, RECORD_DIR, SECOND_ARCHITECTURE,
     SECOND_LEARNING_RATE, SECOND_FEATURE_LEARNING_RATE, SEED, STEM, THRESHOLD, USE_AMP, WEIGHT_DECAY,
     PRETRAIN_PATH, PRETRAIN_SHA256, PRETRAIN_URL,
 )
-from utils import CLASS_NUM, ProgressReporter, TrainingLogger, choose_blend_weight
+from utils import CLASS_NUM, ProgressReporter, TrainingLogger, choose_blend_weight, is_lfs_pointer
 
 LABEL_NAMES = [
     "Enlarged Cardiomediastinum", "Pneumothorax", "Consolidation",
@@ -34,7 +34,7 @@ CATEGORY_IDS = list(range(1, CLASS_NUM + 1))
 DEVICE = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
 
-def calculate_pos_weight(train_dataset):
+def calculate_pos_weight(train_dataset, device=None):
     """来源：单模型训练代码复用；用全部训练图片的多标签频次计算 BCE 正类权重。"""
     labels = torch.stack([torch.as_tensor(r["labels"], dtype=torch.float32) for r in train_dataset.records])
     if labels.ndim != 2 or labels.shape[1] != CLASS_NUM or not torch.isin(labels, torch.tensor([0., 1.])).all():
@@ -43,7 +43,7 @@ def calculate_pos_weight(train_dataset):
     negative = len(labels) - positive
     if (positive <= 0).any() or (negative <= 0).any():
         raise ValueError("加权 BCE 要求训练集每个类别均含正负样本。")
-    return torch.sqrt(negative / positive).to(DEVICE)
+    return torch.sqrt(negative / positive).to(DEVICE if device is None else device)
 
 
 def save_best_checkpoint(states, config_data, model_path=MODEL_PATH, config_path=CONFIG_PATH):
@@ -120,6 +120,9 @@ def load_previous_resnet(model, output=print):
     """来源：本项目自行编写；只在配置匹配时读取已训练单模型，不改写旧文件。"""
     if not LEGACY_MODEL_PATH.is_file() or not LEGACY_CONFIG_PATH.is_file():
         output("未找到完整旧版 ResNet18 参数与配置，模型 A 从随机初始化开始。")
+        return False
+    if is_lfs_pointer(LEGACY_MODEL_PATH):
+        output("旧版 ResNet18 文件是 Git LFS 指针，尚未下载实际权重；模型 A 从随机初始化开始。")
         return False
     with LEGACY_CONFIG_PATH.open("r", encoding="utf-8") as file:
         old_config = json.load(file)
@@ -201,8 +204,36 @@ def read_existing_dual_score(model_path, config_path, image_size):
     return score
 
 
+def prepare_dual_models(model_path=MODEL_PATH, config_path=CONFIG_PATH):
+    """优先恢复已训练双模型；首次训练才加载旧 ResNet 与公开 ImageNet 权重。"""
+    model_path, config_path = Path(model_path), Path(config_path)
+    if model_path.is_file() != config_path.is_file():
+        raise FileNotFoundError("双模型参数与配置不完整，拒绝重训覆盖。")
+    if model_path.is_file():
+        if is_lfs_pointer(model_path):
+            raise FileNotFoundError("双模型文件仍是 Git LFS 指针：%s" % model_path)
+        predictor = load_predictor(model_path=model_path, config_path=config_path,
+                                   device=torch.device("cpu"))
+        config = predictor["config"]
+        if config.get("image_size") != IMAGE_SIZE:
+            raise ValueError("已有双模型输入尺寸与当前设置不一致。")
+        return predictor["models"], "已有双模型最佳权重", config.get("pretrain_sha256")
+    models = {
+        ARCHITECTURE: ImageModel(CLASS_NUM, DROPOUT, ARCHITECTURE, STEM),
+        SECOND_ARCHITECTURE: ImageModel(CLASS_NUM, DROPOUT, SECOND_ARCHITECTURE, "standard"),
+    }
+    warm_started = load_previous_resnet(models[ARCHITECTURE])
+    digest = load_public_pretrain(models[SECOND_ARCHITECTURE])
+    origin = "赛方训练数据的既有模型参数" if warm_started else "随机初始化"
+    return models, origin, digest
+
+
 def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     """来源：单模型 DataLoader→前向→BCE→反传→验证循环复用；扩为两个独立模型。"""
+    torch.set_num_threads(NUM_THREADS)
+    print("数据目录:", DATA_ROOT)
+    print("输入张量: [batch, 3, %d, %d] | CPU线程=%d | 数据读取进程=%d" %
+          (IMAGE_SIZE, IMAGE_SIZE, NUM_THREADS, NUM_WORKERS))
     if DEVICE.type == "cuda":
         print("=" * 50)
         print("GPU训练已启用:", torch.cuda.get_device_name(0))
@@ -233,20 +264,16 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         persistent_workers=NUM_WORKERS > 0, pin_memory=DEVICE.type == "cuda",
     )
     names = (ARCHITECTURE, SECOND_ARCHITECTURE)
-    models = {
-        ARCHITECTURE: ImageModel(output_dim, DROPOUT, ARCHITECTURE, STEM),
-        SECOND_ARCHITECTURE: ImageModel(output_dim, DROPOUT, SECOND_ARCHITECTURE, "standard"),
-    }
-    load_previous_resnet(models[ARCHITECTURE])
-    pretrain_sha256 = load_public_pretrain(models[SECOND_ARCHITECTURE])
+    models, resnet_initialization, pretrain_sha256 = prepare_dual_models()
+    resnet_learning_rate = LEARNING_RATE if resnet_initialization != "随机初始化" else SCRATCH_LEARNING_RATE
     for model in models.values():
         model.to(DEVICE)
     pos_weight = calculate_pos_weight(train_dataset) if LOSS == "weighted_bce" else None
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
-    initial_lrs = {ARCHITECTURE: LEARNING_RATE, SECOND_ARCHITECTURE: SECOND_LEARNING_RATE,
+    initial_lrs = {ARCHITECTURE: resnet_learning_rate, SECOND_ARCHITECTURE: SECOND_LEARNING_RATE,
                    "efficientnet_b0_features": SECOND_FEATURE_LEARNING_RATE}
     optimizers = {
-        ARCHITECTURE: optim.AdamW(models[ARCHITECTURE].parameters(), lr=LEARNING_RATE,
+        ARCHITECTURE: optim.AdamW(models[ARCHITECTURE].parameters(), lr=resnet_learning_rate,
                                   weight_decay=WEIGHT_DECAY),
         SECOND_ARCHITECTURE: create_second_optimizer(models[SECOND_ARCHITECTURE]),
     }
@@ -261,10 +288,10 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     history_path = logger.path.with_suffix(".csv")
     logger.write("实验: %s | 输入=%d, device=%s, 训练图片=%d, 验证图片=%d" %
                  (EXPERIMENT_NAME, IMAGE_SIZE, DEVICE, len(train_dataset), len(valid_dataset)))
-    logger.write("两个模型独立训练，共用同一批全部训练图片；ResNet18读取旧赛方数据权重，EfficientNet-B0使用 ImageNet-1K 公开权重。")
+    logger.write("两个模型独立训练，共用同一批全部训练图片；初始化=%s；EfficientNet-B0源于 ImageNet-1K 公开权重。" % resnet_initialization)
     logger.write("模型 B 公开权重: %s | SHA-256: %s" % (PRETRAIN_URL, pretrain_sha256))
     logger.write("AdamW | lr A=%g, B特征=%g, B分类头=%g, batch=%d, dropout=%g, loss=%s, augment=%s, AMP=%s" %
-                 (LEARNING_RATE, SECOND_FEATURE_LEARNING_RATE, SECOND_LEARNING_RATE,
+                 (resnet_learning_rate, SECOND_FEATURE_LEARNING_RATE, SECOND_LEARNING_RATE,
                   train_batch_size, DROPOUT, LOSS,
                   train_dataset.augment, amp_enabled))
     if train_batch_size != BATCH_SIZE:
@@ -369,13 +396,13 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
             config = {
                 "experiment_name": EXPERIMENT_NAME,
                 "architectures": list(names), "stem": STEM,
-                "pretrained": {"resnet18": "赛方训练数据的既有模型参数",
+                "pretrained": {"resnet18": resnet_initialization,
                                "efficientnet_b0": "ImageNet-1K 公开自然图像权重"},
                 "pretrain_url": PRETRAIN_URL, "pretrain_sha256": pretrain_sha256,
                 "label_names": LABEL_NAMES, "category_ids": CATEGORY_IDS,
                 "image_size": IMAGE_SIZE, "batch_size": BATCH_SIZE,
                 "train_batch_size": train_batch_size,
-                "num_workers": NUM_WORKERS, "dropout": DROPOUT,
+                "num_workers": NUM_WORKERS, "num_threads": NUM_THREADS, "dropout": DROPOUT,
                 "threshold": THRESHOLD, "aggregation": "mean",
                 "submission_columns": ["Subject_id", "Study_id", "Predict_class", "Probability"],
                 "checkpoint_file": MODEL_PATH.name, "blend_weight": blend_weight,

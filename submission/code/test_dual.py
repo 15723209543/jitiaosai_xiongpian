@@ -19,6 +19,30 @@ TEST_TEMP_ROOT.mkdir(exist_ok=True)
 
 
 class DualModelTests(unittest.TestCase):
+    def test_continued_training_starts_from_saved_dual_weights(self):
+        """已有双模型时应继续微调，不再从旧 ResNet 和 ImageNet 重新开始。"""
+        from train import prepare_dual_models
+
+        with tempfile.TemporaryDirectory(dir=TEST_TEMP_ROOT) as temp_dir:
+            root = Path(temp_dir)
+            models = {name: ImageModel(architecture=name) for name in ("resnet18", "efficientnet_b0")}
+            torch.save({"models": {name: model.state_dict() for name, model in models.items()},
+                        "blend_weight": 0.5, "format_version": 2}, root / "dual.pth")
+            config = {"architectures": ["resnet18", "efficientnet_b0"], "stem": "standard",
+                      "image_size": 224, "dropout": 0.2, "blend_weight": 0.5,
+                      "label_names": [str(i) for i in range(10)],
+                      "category_ids": list(range(1, 11)), "checkpoint_file": "dual.pth",
+                      "submission_columns": ["Subject_id", "Study_id", "Predict_class", "Probability"],
+                      "pretrain_sha256": "1" * 64}
+            (root / "dual.json").write_text(json.dumps(config), encoding="utf-8")
+            with patch("train.load_previous_resnet", side_effect=AssertionError("不应从旧单模型初始化")), \
+                 patch("train.load_public_pretrain", side_effect=AssertionError("不应重新载入 ImageNet")):
+                restored, origin, digest = prepare_dual_models(root / "dual.pth", root / "dual.json")
+            self.assertEqual(origin, "已有双模型最佳权重")
+            self.assertEqual(digest, "1" * 64)
+            for name in models:
+                self.assertTrue(torch.equal(next(models[name].parameters()), next(restored[name].parameters())))
+
     def test_pretrained_features_use_lower_lr_than_new_ten_label_head(self):
         """来源：本项目自行编写；防止新分类头的较大学习率破坏 ImageNet 特征层。"""
         from train import create_second_optimizer
