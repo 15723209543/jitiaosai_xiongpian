@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader
 
 from model import ImageModel, create_dataset
 from predict import evaluate_models, load_predictor, validate_dual_checkpoint
-from settings import (
+from utils import (
     ARCHITECTURE, AUGMENT, BATCH_SIZE, CONFIG_PATH, DATA_ROOT, DROPOUT,
     EARLY_STOPPING_PATIENCE, EPOCHS, EXPERIMENT_NAME, GRADIENT_CLIP_NORM,
     IMAGE_SIZE, LEARNING_RATE, SCRATCH_LEARNING_RATE, LEGACY_CONFIG_PATH, LEGACY_MODEL_PATH, LOSS,

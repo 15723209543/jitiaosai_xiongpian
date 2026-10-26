@@ -1,5 +1,5 @@
 当前已评分最高版本：双模型；官网截图成绩 73.51。
-以下路径相对于本清单所在目录，仅列出当前最高分模型推理及预训练核验所需文件。
+以下是历史 TXT 备份，路径相对于项目的 submission/ 目录。正式提交的文件清单已并入“模型核验材料与数据申明清单.xlsx”，不再单独提交此 TXT。
 
 model/best_dual_model.pth | 61170651 字节 | SHA-256 7727734c7bacdda4abc0b16f10a17b5cce8958a3026bade8738ee0b79bcccd02
 model/dual_config.json | 2531 字节 | SHA-256 6c703b6c5c56a188394e2aa5b9867355845594deae54389d08d8f563dc2d5414

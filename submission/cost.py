@@ -13,8 +13,8 @@ CODE_DIR = Path(__file__).resolve().parent / "code"
 sys.path.insert(0, str(CODE_DIR))
 
 from predict import load_predictor, predict_study  # noqa: E402
-from settings import CONFIG_PATH, DATA_ROOT, MODEL_PATH, OUTPUT_CSV  # noqa: E402
-from utils import IMAGE_SUFFIXES, load_records, write_submission_csv  # noqa: E402
+from utils import (CONFIG_PATH, DATA_ROOT, IMAGE_SUFFIXES, MODEL_PATH, OUTPUT_CSV,
+                   load_records, write_submission_csv)  # noqa: E402
 
 
 def _sample_images(folder, expected_count):

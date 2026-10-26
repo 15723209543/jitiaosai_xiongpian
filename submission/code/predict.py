@@ -8,7 +8,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from model import ImageDataset, ImageModel
 from utils import ProgressReporter, aggregate_study_probabilities, calculate_metrics, load_records, write_submission_csv, is_lfs_pointer
-from settings import (DATA_ROOT, MODEL_PATH, CONFIG_PATH, OUTPUT_CSV, NUM_WORKERS,
+from utils import (DATA_ROOT, MODEL_PATH, CONFIG_PATH, OUTPUT_CSV, NUM_WORKERS,
                       LEGACY_MODEL_PATH, LEGACY_CONFIG_PATH)
 
 TEST_CSV = DATA_ROOT / 'test.csv'

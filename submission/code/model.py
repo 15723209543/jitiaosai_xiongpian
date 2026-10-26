@@ -86,7 +86,7 @@ class ImageModel(nn.Module):
 
 
 if __name__ == "__main__":
-    from settings import ARCHITECTURE, DROPOUT, STEM
+    from utils import ARCHITECTURE, DROPOUT, STEM
     model = ImageModel(dropout=DROPOUT, architecture=ARCHITECTURE, stem=STEM)
     print(model)
     print("模型参数量: %d" % sum(p.numel() for p in model.parameters()))
