@@ -204,6 +204,26 @@ def read_existing_dual_score(model_path, config_path, image_size):
     return score
 
 
+def remove_old_round_metadata(config_path=CONFIG_PATH):
+    """来源：本项目自行编写；续训时清除旧配置里的轮次与旧实验基线，不改模型权重。"""
+    config_path = Path(config_path)
+    with config_path.open("r", encoding="utf-8") as file:
+        config = json.load(file)
+    old_fields = ("best_epoch", "best_individual_epochs", "max_epochs",
+                  "baseline_individual_auc", "baseline_ensemble_auc", "previous_saved_ensemble_auc")
+    if not any(field in config for field in old_fields):
+        return
+    for field in old_fields:
+        config.pop(field, None)
+    temp_path = config_path.with_name(config_path.name + ".round_cleanup.tmp")
+    try:
+        with temp_path.open("w", encoding="utf-8") as file:
+            json.dump(config, file, ensure_ascii=False, indent=2)
+        temp_path.replace(config_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
 def prepare_dual_models(model_path=MODEL_PATH, config_path=CONFIG_PATH):
     """优先恢复已训练双模型；首次训练才加载旧 ResNet 与公开 ImageNet 权重。"""
     model_path, config_path = Path(model_path), Path(config_path)
@@ -303,6 +323,7 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     for name in names:
         logger.write("%s 参数量: %d" % (name, sum(p.numel() for p in models[name].parameters())))
     logger.write("指标记录: %s" % history_path)
+    logger.write("本次训练从 epoch 1 重新计数；仅加载上次最佳模型权重和 AUROC，不继承旧轮次或优化器状态。")
 
     baseline_metrics, baseline_studies = evaluate_models(
         models, valid_dataset, BATCH_SIZE, DEVICE, THRESHOLD, logger.write)
@@ -325,6 +346,7 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
 
     saved_before_training = read_existing_dual_score(MODEL_PATH, CONFIG_PATH, IMAGE_SIZE)
     if math.isfinite(saved_before_training):
+        remove_old_round_metadata(CONFIG_PATH)
         logger.write("已有双模型参数的验证 AUROC=%.8f；新结果必须同时超过该值和 epoch 0 基线才覆盖。" %
                      saved_before_training)
     best_combo_auc, best_combo_epoch, best_combo_metrics = saved_before_training, None, None
@@ -412,20 +434,16 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                 "threshold": THRESHOLD, "aggregation": "mean",
                 "submission_columns": ["Subject_id", "Study_id", "Predict_class", "Probability"],
                 "checkpoint_file": MODEL_PATH.name, "blend_weight": blend_weight,
-                "best_epoch": epoch, "best_macro_auc": combo["macro_auc"],
+                "best_macro_auc": combo["macro_auc"],
                 "best_macro_f1": combo["macro_f1"],
-                "best_individual_epochs": {name: best[name]["epoch"] for name in names},
                 "best_individual_auc": {name: best[name]["macro_auc"] for name in names},
-                "baseline_individual_auc": {name: baseline_metrics[name]["macro_auc"] for name in names},
-                "baseline_ensemble_auc": baseline_combo["macro_auc"],
-                "previous_saved_ensemble_auc": None if not math.isfinite(saved_before_training) else saved_before_training,
                 "per_class_auc": combo["per_class_auc"],
                 "optimizer": "AdamW", "learning_rates": initial_lrs,
                 "weight_decay": WEIGHT_DECAY, "loss": LOSS,
                 "pos_weight": None if pos_weight is None else pos_weight.tolist(),
                 "augmentation": train_dataset.augment, "amp": amp_enabled,
                 "gradient_clip_norm": GRADIENT_CLIP_NORM, "seed": SEED,
-                "early_stopping_patience": EARLY_STOPPING_PATIENCE, "max_epochs": EPOCHS,
+                "early_stopping_patience": EARLY_STOPPING_PATIENCE,
                 "selection_metric": "study_macro_auc",
                 "saved_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             }
@@ -476,7 +494,7 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                 previous_config = json.load(file)
             logger.write("本次训练未超过基线或已有双模型 AUROC；保留既有双模型参数，不覆盖。")
             return {
-                "best_epoch": previous_config.get("best_epoch"),
+                "best_epoch": None,
                 "best_macro_auc": saved_before_training,
                 "best_macro_f1": previous_config.get("best_macro_f1"),
                 "model_path": MODEL_PATH, "config_path": CONFIG_PATH,
