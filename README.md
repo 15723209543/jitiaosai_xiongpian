@@ -5,9 +5,9 @@
 ## 当前做法
 
 - 十类多标签，按同一 `(Subject_id, Study_id)` 的多张胸片平均概率；每个 Study 固定输出类别 1—10 共十行，表头为 `Subject_id,Study_id,Predict_class,Probability`。
-- 已有双模型从 `model/best_dual_model.pth` 续训；训练只使用赛方 `cxr_first/train`，公开 ImageNet-1K 预训练权重与许可证在提交目录内。
+- 默认将官方 ImageNet-1K 权重载入 ResNet18 特征层，EfficientNet-B0 保留当前最佳参数；已有双模型只作验证基线，只有新组合验证 Macro-AUROC 更高才覆盖。设置 `CXR_RESNET_INIT=resume` 可恢复旧续训方式。
 - `valid` 仅用于验证、早停和融合权重选择；`test` 不进入训练或任何参数拟合。推理为固定 FP32、`eval`、无梯度。
-- 预处理统一缩放到 224×224，不裁剪；第二模型在网络入口转换到 ImageNet 均值方差。旧 ResNet18 的输入归一化不变。
+- 预处理统一缩放到 224×224，不裁剪；新 ImageNet 初始化的 ResNet18 和 EfficientNet-B0 在网络入口转换到 ImageNet 均值方差。旧权重仍按原归一化推理。
 
 ## 目录
 
@@ -33,14 +33,14 @@
 路径配置在 `code/utils.py`。数据集须与 `submission/` 同级，目录名为 `cxr_first/`（或 `dataset/`），其中有 `train.csv`、`valid.csv`、`test.csv` 和对应图片目录。若目录另有名称，可设置 `CXR_DATA_ROOT` 为绝对路径或相对于项目根目录的路径。代码不依赖 PyCharm 工作目录，也不向上搜索其他项目数据。
 
 ```powershell
-python submission/code/train.py           # 继续训练双模型；不改写提交 CSV
+python submission/code/train.py           # 默认试训 ImageNet ResNet18；不改写提交 CSV
 python submission/code/predict.py         # 仅需生成新双模型 CSV 时执行；会覆盖现有 73.51 分文件
 python submission/cost.py pictures_100 pictures_5
 ```
 
-`train.py` 先验证 epoch 0 基线，再逐轮打印进度、累计图片级 ACC/损失，以及整轮 Study 级验证 ACC、Macro-AUROC；仅当验证 AUROC 严格提高时保存最佳参数，ACC 不作为更新依据，不写答案 CSV。默认最多 30 轮，连续 5 轮无提升提前停止。训练日志见 `说明文档/训练记录/`。
+`train.py` 先验证 epoch 0 候选基线，再逐轮打印进度、累计图片级 ACC/损失，以及整轮 Study 级验证 ACC、Macro-AUROC；仅当候选验证 AUROC 同时严格高于本次基线和当前配置中已保存的 AUROC 时覆盖最佳参数，ACC 不作为更新依据，不写答案 CSV。默认最多 30 轮，连续 10 轮无提升提前停止。训练日志见 `说明文档/训练记录/`。论文方法不保证官网分数提升。
 
-每次重新启动训练都从第 1 轮计数；旧模型只用于加载最佳权重与最佳验证 AUROC，不继承旧轮次、优化器或学习率调度状态。轮次只记录在本次独立训练日志中，不再写入模型配置文件；若本次无提升，返回的“本次最佳轮”为空，原模型不变。
+每次重新启动训练都从第 1 轮计数；默认预训练试验保留旧 EfficientNet 最佳权重和旧组合 AUROC，不继承旧轮次、优化器或学习率调度状态。改用 `CXR_RESNET_INIT=resume` 时才加载旧 ResNet18 最佳权重继续训练。轮次只记录在本次独立训练日志中，不再写入模型配置文件；若本次无提升，原模型不变。
 
 `predict.py` 读取双模型参数，写入 `submission/submission.csv`。当前评分文件对应 2218 张图、1414 个 Study、14140 条数据行；每个 Study 都有 1—10 类完整概率。没有测试集标签，不能报告测试准确率。
 

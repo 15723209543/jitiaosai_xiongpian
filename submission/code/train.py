@@ -21,6 +21,8 @@ from utils import (
     MODEL_PATH, NUM_WORKERS, NUM_THREADS, RECORD_DIR, SECOND_ARCHITECTURE,
     SECOND_LEARNING_RATE, SECOND_FEATURE_LEARNING_RATE, SEED, STEM, THRESHOLD, USE_AMP, WEIGHT_DECAY,
     PRETRAIN_PATH, PRETRAIN_SHA256, PRETRAIN_URL,
+    RESNET_INIT, RESNET_PRETRAIN_PATH, RESNET_PRETRAIN_SHA256, RESNET_PRETRAIN_URL,
+    RESNET_FEATURE_LEARNING_RATE, RESNET_HEAD_LEARNING_RATE,
 )
 from utils import CLASS_NUM, ProgressReporter, TrainingLogger, choose_blend_weight, is_lfs_pointer
 
@@ -156,6 +158,36 @@ def load_public_pretrain(model, path=PRETRAIN_PATH, expected_sha256=PRETRAIN_SHA
     return actual_sha256
 
 
+def load_public_resnet(model, path=RESNET_PRETRAIN_PATH,
+                       expected_sha256=RESNET_PRETRAIN_SHA256, output=print):
+    """来源：复用上方公开权重的 SHA-256 核验思路；只迁移 ImageNet ResNet18 特征层。"""
+    path = Path(path)
+    if not path.is_file() or is_lfs_pointer(path):
+        raise FileNotFoundError("缺少实际的 ImageNet ResNet18 权重: %s" % path)
+    with path.open("rb") as file:
+        actual_sha256 = hashlib.file_digest(file, "sha256").hexdigest()
+    if actual_sha256.lower() != expected_sha256.lower():
+        raise ValueError("ResNet18 预训练权重 SHA-256 不符: %s" % path)
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    features = {name: value for name, value in state.items() if not name.startswith("fc.")}
+    missing, unexpected = model.backbone.load_state_dict(features, strict=False)
+    if set(missing) != {"fc.1.weight", "fc.1.bias"} or unexpected:
+        raise ValueError("ResNet18 预训练参数名称与当前结构不匹配。")
+    output("模型 A 已校验并载入 ImageNet-1K 公开权重: %s，SHA-256=%s" %
+           (path, actual_sha256))
+    return actual_sha256
+
+
+def create_resnet_optimizer(model, feature_lr=RESNET_FEATURE_LEARNING_RATE,
+                            head_lr=RESNET_HEAD_LEARNING_RATE, weight_decay=WEIGHT_DECAY):
+    """来源：复用 EfficientNet 分层学习率；预训练特征层小步更新，十类新分类头较快学习。"""
+    return optim.AdamW([
+        {"params": (parameter for name, parameter in model.backbone.named_parameters()
+                    if not name.startswith("fc.")), "lr": feature_lr},
+        {"params": model.backbone.fc.parameters(), "lr": head_lr},
+    ], weight_decay=weight_decay)
+
+
 def create_second_optimizer(model, feature_lr=SECOND_FEATURE_LEARNING_RATE,
                             head_lr=SECOND_LEARNING_RATE, weight_decay=WEIGHT_DECAY):
     """来源：本项目自行编写；预训练特征层用小学习率，新十标签分类头用较大学习率。"""
@@ -225,7 +257,7 @@ def remove_old_round_metadata(config_path=CONFIG_PATH):
 
 
 def prepare_dual_models(model_path=MODEL_PATH, config_path=CONFIG_PATH):
-    """优先恢复已训练双模型；首次训练才加载旧 ResNet 与公开 ImageNet 权重。"""
+    """来源：原双模型恢复流程；修改为默认用公开 ImageNet 权重试训 A，保留旧 PTH 作基线。"""
     model_path, config_path = Path(model_path), Path(config_path)
     if model_path.is_file() != config_path.is_file():
         raise FileNotFoundError("双模型参数与配置不完整，拒绝重训覆盖。")
@@ -237,14 +269,25 @@ def prepare_dual_models(model_path=MODEL_PATH, config_path=CONFIG_PATH):
         config = predictor["config"]
         if config.get("image_size") != IMAGE_SIZE:
             raise ValueError("已有双模型输入尺寸与当前设置不一致。")
-        return predictor["models"], "已有双模型最佳权重", config.get("pretrain_sha256")
+        models = predictor["models"]
+        if RESNET_INIT == "imagenet":
+            models[ARCHITECTURE] = ImageModel(CLASS_NUM, DROPOUT, ARCHITECTURE, STEM,
+                                              input_normalization="imagenet")
+            load_public_resnet(models[ARCHITECTURE])
+            return models, "ImageNet-1K 公开自然图像权重", config.get("pretrain_sha256")
+        return models, "已有双模型最佳权重", config.get("pretrain_sha256")
     models = {
-        ARCHITECTURE: ImageModel(CLASS_NUM, DROPOUT, ARCHITECTURE, STEM),
+        ARCHITECTURE: ImageModel(CLASS_NUM, DROPOUT, ARCHITECTURE, STEM,
+                                 input_normalization="imagenet" if RESNET_INIT == "imagenet" else "legacy"),
         SECOND_ARCHITECTURE: ImageModel(CLASS_NUM, DROPOUT, SECOND_ARCHITECTURE, "standard"),
     }
-    warm_started = load_previous_resnet(models[ARCHITECTURE])
+    if RESNET_INIT == "imagenet":
+        load_public_resnet(models[ARCHITECTURE])
+        origin = "ImageNet-1K 公开自然图像权重"
+    else:
+        warm_started = load_previous_resnet(models[ARCHITECTURE])
+        origin = "赛方训练数据的既有模型参数" if warm_started else "随机初始化"
     digest = load_public_pretrain(models[SECOND_ARCHITECTURE])
-    origin = "赛方训练数据的既有模型参数" if warm_started else "随机初始化"
     return models, origin, digest
 
 
@@ -290,10 +333,16 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         model.to(DEVICE)
     pos_weight = calculate_pos_weight(train_dataset) if LOSS == "weighted_bce" else None
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
-    initial_lrs = {ARCHITECTURE: resnet_learning_rate, SECOND_ARCHITECTURE: SECOND_LEARNING_RATE,
+    initial_lrs = {SECOND_ARCHITECTURE: SECOND_LEARNING_RATE,
                    "efficientnet_b0_features": SECOND_FEATURE_LEARNING_RATE}
+    if RESNET_INIT == "imagenet":
+        initial_lrs["resnet18_features"] = RESNET_FEATURE_LEARNING_RATE
+        initial_lrs["resnet18_head"] = RESNET_HEAD_LEARNING_RATE
+    else:
+        initial_lrs[ARCHITECTURE] = resnet_learning_rate
     optimizers = {
-        ARCHITECTURE: optim.AdamW(models[ARCHITECTURE].parameters(), lr=resnet_learning_rate,
+        ARCHITECTURE: create_resnet_optimizer(models[ARCHITECTURE]) if RESNET_INIT == "imagenet" else
+                      optim.AdamW(models[ARCHITECTURE].parameters(), lr=resnet_learning_rate,
                                   weight_decay=WEIGHT_DECAY),
         SECOND_ARCHITECTURE: create_second_optimizer(models[SECOND_ARCHITECTURE]),
     }
@@ -310,9 +359,11 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                  (EXPERIMENT_NAME, IMAGE_SIZE, DEVICE, len(train_dataset), len(valid_dataset)))
     logger.write("两个模型独立训练，共用同一批全部训练图片；初始化=%s；EfficientNet-B0源于 ImageNet-1K 公开权重。" % resnet_initialization)
     logger.write("模型 B 公开权重: %s | SHA-256: %s" % (PRETRAIN_URL, pretrain_sha256))
-    logger.write("AdamW | lr A=%g, B特征=%g, B分类头=%g, batch=%d, dropout=%g, loss=%s, augment=%s, AMP=%s" %
-                 (resnet_learning_rate, SECOND_FEATURE_LEARNING_RATE, SECOND_LEARNING_RATE,
-                  train_batch_size, DROPOUT, LOSS,
+    if RESNET_INIT == "imagenet":
+        logger.write("模型 A 公开权重: %s | SHA-256: %s；已有双模型PTH只作比较基线，不会在训练前覆盖。" %
+                     (RESNET_PRETRAIN_URL, RESNET_PRETRAIN_SHA256))
+    logger.write("AdamW | 学习率=%s, batch=%d, dropout=%g, loss=%s, augment=%s, AMP=%s" %
+                 (initial_lrs, train_batch_size, DROPOUT, LOSS,
                   train_dataset.augment, amp_enabled))
     if train_batch_size != BATCH_SIZE:
         logger.write("训练批量由 %d 调整为 %d，仅避免单张末批；全部 %d 张图片仍会参与训练。" %
@@ -427,6 +478,10 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                 "pretrained": {"resnet18": resnet_initialization,
                                "efficientnet_b0": "ImageNet-1K 公开自然图像权重"},
                 "pretrain_url": PRETRAIN_URL, "pretrain_sha256": pretrain_sha256,
+                "resnet_pretrain_url": RESNET_PRETRAIN_URL if RESNET_INIT == "imagenet" else None,
+                "resnet_pretrain_sha256": RESNET_PRETRAIN_SHA256 if RESNET_INIT == "imagenet" else None,
+                "input_normalization": {"resnet18": models[ARCHITECTURE].input_normalization,
+                                        "efficientnet_b0": "imagenet"},
                 "label_names": LABEL_NAMES, "category_ids": CATEGORY_IDS,
                 "image_size": IMAGE_SIZE, "batch_size": BATCH_SIZE,
                 "train_batch_size": train_batch_size,

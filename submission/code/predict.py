@@ -141,7 +141,8 @@ def load_predictor(model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None,
         raise ValueError('双模型参数与配置的融合权重不一致。')
     models = {
         'resnet18': ImageModel(10, float(config.get('dropout', 0.2)), 'resnet18',
-                               config.get('stem', 'standard')),
+                               config.get('stem', 'standard'),
+                               input_normalization=config.get('input_normalization', {}).get('resnet18', 'legacy')),
         'efficientnet_b0': ImageModel(10, float(config.get('dropout', 0.2)),
                                       'efficientnet_b0', 'standard'),
     }

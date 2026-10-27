@@ -89,6 +89,15 @@ RECORD_DIR = PROJECT_ROOT / "说明文档" / "训练记录" / EXPERIMENT_NAME
 PRETRAIN_PATH = SUBMISSION_DIR / "pretrain_model" / "efficientnet_b0_rwightman-7f5810bc.pth"
 PRETRAIN_URL = "https://download.pytorch.org/models/efficientnet_b0_rwightman-7f5810bc.pth"
 PRETRAIN_SHA256 = "7f5810bc96def8f7552d5b7e68d53c4786f81167d28291b21c0d90e1fca14934"
+RESNET_PRETRAIN_PATH = SUBMISSION_DIR / "pretrain_model" / "resnet18-f37072fd.pth"
+RESNET_PRETRAIN_URL = "https://download.pytorch.org/models/resnet18-f37072fd.pth"
+RESNET_PRETRAIN_SHA256 = "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec"
+# 修改：已有最佳双模型不再阻止尝试官方 ImageNet 初始化；设 resume 可恢复旧续训方式。
+RESNET_INIT = os.environ.get("CXR_RESNET_INIT", "imagenet").lower()
+RESNET_FEATURE_LEARNING_RATE = 1e-5
+RESNET_HEAD_LEARNING_RATE = 3e-4
+if RESNET_INIT not in {"imagenet", "resume"}:
+    raise ValueError("CXR_RESNET_INIT 只能为 imagenet 或 resume。")
 
 
 def is_lfs_pointer(path):
