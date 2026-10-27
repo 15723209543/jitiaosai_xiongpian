@@ -17,6 +17,8 @@ from pathlib import Path                        # 路径处理
 
 import numpy as np                              # 多标签向量
 import pandas as pd                             # 读取主办方 CSV
+import torch                                    # 多标签非对称损失
+import torch.nn as nn                           # 损失模块
 from PIL import Image                           # 读取普通图片
 
 
@@ -25,8 +27,8 @@ IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
 CLASS_NUM = 10
 
 # 修改：规程的 code/ 仅有四份 Python 文件，原 settings.py 的必要配置归入工具文件。
-EXPERIMENT_NAME = "dual_resnet18_efficientnet_b0"
-ARCHITECTURE = "resnet18"
+ARCHITECTURE = os.environ.get("CXR_FIRST_ARCH", "densenet121").lower()
+EXPERIMENT_NAME = "dual_%s_efficientnet_b0" % ARCHITECTURE
 SECOND_ARCHITECTURE = "efficientnet_b0"
 STEM = "standard"
 IMAGE_SIZE = 224
@@ -35,12 +37,11 @@ NUM_WORKERS = int(os.environ.get("CXR_NUM_WORKERS", "2"))
 NUM_THREADS = int(os.environ.get("CXR_NUM_THREADS", str(min(8, os.cpu_count() or 1))))
 EPOCHS = int(os.environ.get("CXR_EPOCHS", "30"))
 LEARNING_RATE = 3e-5
-SCRATCH_LEARNING_RATE = 1e-4
 SECOND_LEARNING_RATE = 3e-4
 SECOND_FEATURE_LEARNING_RATE = 1e-5
 WEIGHT_DECAY = 1e-4
 DROPOUT = 0.2
-LOSS = "weighted_bce"
+LOSS = os.environ.get("CXR_LOSS", "asymmetric").lower()
 AUGMENT = True
 USE_AMP = True
 GRADIENT_CLIP_NORM = 5.0
@@ -50,10 +51,10 @@ SEED = 0
 
 if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", EXPERIMENT_NAME):
     raise ValueError("EXPERIMENT_NAME 只能包含字母、数字、下划线、点和连字符。")
-if ARCHITECTURE not in {"resnet18", "resnet34", "resnet50"}:
-    raise ValueError("ARCHITECTURE 必须为 resnet18、resnet34 或 resnet50。")
-if STEM not in {"standard", "small"} or LOSS not in {"bce", "weighted_bce"}:
-    raise ValueError("STEM 必须为 standard/small，LOSS 必须为 bce/weighted_bce。")
+if ARCHITECTURE not in {"resnet18", "densenet121"}:
+    raise ValueError("CXR_FIRST_ARCH 必须为 resnet18 或 densenet121。")
+if STEM not in {"standard", "small"} or LOSS not in {"bce", "weighted_bce", "asymmetric"}:
+    raise ValueError("STEM 必须为 standard/small，CXR_LOSS 必须为 bce/weighted_bce/asymmetric。")
 if IMAGE_SIZE < 32 or BATCH_SIZE < 2 or NUM_WORKERS < 0 or NUM_THREADS < 1 or EPOCHS < 1:
     raise ValueError("输入尺寸至少32，批量至少2，进程数非负，线程数和轮数大于0。")
 if not 0 <= DROPOUT < 1 or not 0 < THRESHOLD < 1:
@@ -92,18 +93,42 @@ PRETRAIN_SHA256 = "7f5810bc96def8f7552d5b7e68d53c4786f81167d28291b21c0d90e1fca14
 RESNET_PRETRAIN_PATH = SUBMISSION_DIR / "pretrain_model" / "resnet18-f37072fd.pth"
 RESNET_PRETRAIN_URL = "https://download.pytorch.org/models/resnet18-f37072fd.pth"
 RESNET_PRETRAIN_SHA256 = "f37072fd47e89c5e827621c5baffa7500819f7896bbacec160b1a16c560e07ec"
-# 修改：已有最佳双模型不再阻止尝试官方 ImageNet 初始化；设 resume 可恢复旧续训方式。
-RESNET_INIT = os.environ.get("CXR_RESNET_INIT", "imagenet").lower()
-RESNET_FEATURE_LEARNING_RATE = 1e-5
-RESNET_HEAD_LEARNING_RATE = 3e-4
-if RESNET_INIT not in {"imagenet", "resume"}:
-    raise ValueError("CXR_RESNET_INIT 只能为 imagenet 或 resume。")
+DENSENET_PRETRAIN_PATH = SUBMISSION_DIR / "pretrain_model" / "densenet121-a639ec97.pth"
+DENSENET_PRETRAIN_URL = "https://download.pytorch.org/models/densenet121-a639ec97.pth"
+DENSENET_PRETRAIN_SHA256 = "a639ec97d7c33b07ae66f0b5fb7d0192f95a3b11b7576c66c0126c2a727c4395"
+# 修改：默认试训 DenseNet121；只有显式 resume 且已有同架构 PTH 才续训。
+FIRST_INIT = os.environ.get("CXR_FIRST_INIT", os.environ.get("CXR_RESNET_INIT", "imagenet")).lower()
+FIRST_FEATURE_LEARNING_RATE = 1e-5
+FIRST_HEAD_LEARNING_RATE = 3e-4
+if FIRST_INIT not in {"imagenet", "resume"}:
+    raise ValueError("CXR_FIRST_INIT 只能为 imagenet 或 resume。")
 
 
 def is_lfs_pointer(path):
     """识别尚未下载实际权重的 Git LFS 文本指针。"""
     with Path(path).open("rb") as file:
         return file.read(128).startswith(b"version https://git-lfs.github.com/spec/v1\n")
+
+
+class AsymmetricLoss(nn.Module):
+    """来源：ICCV 2021《Asymmetric Loss for Multi-Label Classification》；负类较强聚焦。"""
+
+    def __init__(self, gamma_neg=4, gamma_pos=0, clip=0.05, eps=1e-8):
+        """来源：论文官方实现参数；只设固定训练超参，不读取验证/测试数据。"""
+        super().__init__()
+        self.gamma_neg, self.gamma_pos, self.clip, self.eps = gamma_neg, gamma_pos, clip, eps
+
+    def forward(self, logits, targets):
+        """来源：论文的正负类非对称聚焦；修改为逐标签平均以沿用当前学习率。"""
+        probabilities = torch.sigmoid(logits.float())
+        targets = targets.float()
+        positive = probabilities.clamp(min=self.eps)
+        negative = (1 - probabilities + self.clip).clamp(min=self.eps, max=1)
+        with torch.no_grad():
+            weights = targets * (1 - positive).pow(self.gamma_pos) + \
+                (1 - targets) * (1 - negative).pow(self.gamma_neg)
+        log_likelihood = targets * positive.log() + (1 - targets) * negative.log()
+        return -(weights * log_likelihood).mean()
 
 
 class TrainingLogger:

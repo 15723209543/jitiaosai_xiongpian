@@ -20,8 +20,10 @@ def evaluate_models(models, valid_dataset, batch_size=16, device=None, threshold
     device = device or torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     dataloader = DataLoader(valid_dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers,
                             pin_memory=device.type == 'cuda')
-    if set(models) != {'resnet18', 'efficientnet_b0'}:
-        raise ValueError('验证必须同时包含 resnet18 和 efficientnet_b0。')
+    if set(models) not in ({'resnet18', 'efficientnet_b0'},
+                           {'densenet121', 'efficientnet_b0'}):
+        raise ValueError('验证必须包含模型 A（ResNet18 或 DenseNet121）和 EfficientNet-B0。')
+    first_name = next(name for name in models if name != 'efficientnet_b0')
     for model in models.values():
         model.to(device).eval()
     criterion = nn.BCEWithLogitsLoss()
@@ -48,7 +50,7 @@ def evaluate_models(models, valid_dataset, batch_size=16, device=None, threshold
                 study_ids.extend(map(str, batch_studies))
                 completed += len(y)
                 reporter.update(completed, 'A loss=%.5f, acc=%.5f | B loss=%.5f, acc=%.5f（图片级累计）' %
-                                (losses['resnet18'] / completed, correct['resnet18'] / (completed * y.shape[1]),
+                                (losses[first_name] / completed, correct[first_name] / (completed * y.shape[1]),
                                  losses['efficientnet_b0'] / completed,
                                  correct['efficientnet_b0'] / (completed * y.shape[1])))
     finally:
@@ -78,8 +80,9 @@ def validate_dual_checkpoint(checkpoint):
     """来源：本项目自行编写；禁止缺失或格式错误的双模型权重生成比赛答案。"""
     if not isinstance(checkpoint, Mapping) or not isinstance(checkpoint.get('models'), Mapping):
         raise ValueError('双模型参数文件缺少 models。')
-    if set(checkpoint['models']) != {'resnet18', 'efficientnet_b0'}:
-        raise ValueError('双模型参数必须同时包含 resnet18 和 efficientnet_b0。')
+    if set(checkpoint['models']) not in ({'resnet18', 'efficientnet_b0'},
+                                          {'densenet121', 'efficientnet_b0'}):
+        raise ValueError('双模型参数必须包含 resnet18/densenet121 之一及 efficientnet_b0。')
     if any(not isinstance(state, Mapping) or not state for state in checkpoint['models'].values()):
         raise ValueError('双模型参数不能为空。')
     try:
@@ -107,7 +110,7 @@ def load_predictor(model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None,
                                     (model_path, config_path))
     with config_path.open('r', encoding='utf-8') as file:
         config = json.load(file)
-    names = ('resnet18', 'efficientnet_b0')
+    names = tuple(config.get('architectures') or ())
     category_ids = list(config.get('category_ids') or [])
     expected_columns = ['Subject_id', 'Study_id', 'Predict_class', 'Probability']
     if (len(config.get('label_names') or []) != 10 or
@@ -132,17 +135,20 @@ def load_predictor(model_path=MODEL_PATH, config_path=CONFIG_PATH, device=None,
         return {'models': {'resnet18': model}, 'config': config,
                 'blend_weight': 1.0, 'device': device}
 
-    if config.get('architectures') != list(names):
+    if names not in (('resnet18', 'efficientnet_b0'),
+                     ('densenet121', 'efficientnet_b0')):
         raise ValueError('双模型配置的网络结构不一致。')
 
     checkpoint = torch.load(model_path, map_location='cpu', weights_only=True)
     blend_weight = validate_dual_checkpoint(checkpoint)
+    if set(checkpoint['models']) != set(names):
+        raise ValueError('双模型参数和配置的网络名称不一致。')
     if abs(blend_weight - float(config.get('blend_weight', -1))) > 1e-6:
         raise ValueError('双模型参数与配置的融合权重不一致。')
     models = {
-        'resnet18': ImageModel(10, float(config.get('dropout', 0.2)), 'resnet18',
+        names[0]: ImageModel(10, float(config.get('dropout', 0.2)), names[0],
                                config.get('stem', 'standard'),
-                               input_normalization=config.get('input_normalization', {}).get('resnet18', 'legacy')),
+                               input_normalization=config.get('input_normalization', {}).get(names[0], 'legacy')),
         'efficientnet_b0': ImageModel(10, float(config.get('dropout', 0.2)),
                                       'efficientnet_b0', 'standard'),
     }
@@ -224,8 +230,9 @@ def predict(test_csv=TEST_CSV, image_dir=TEST_IMAGE_DIR, output_csv=OUTPUT_CSV,
         category_ids=predictor['config']['category_ids'])
     blend_weight = predictor['blend_weight']
     if len(predictor['models']) == 2:
-        print('双模型预测完成，融合权重: ResNet18=%.1f, EfficientNet-B0=%.1f' %
-              (blend_weight, 1 - blend_weight), flush=True)
+        first_name = next(name for name in predictor['models'] if name != 'efficientnet_b0')
+        print('双模型预测完成，融合权重: %s=%.1f, EfficientNet-B0=%.1f' %
+              (first_name, blend_weight, 1 - blend_weight), flush=True)
     else:
         print('单模型预测完成：%s。' % next(iter(predictor['models'])), flush=True)
     print('结果文件: %s' % output_csv, flush=True)

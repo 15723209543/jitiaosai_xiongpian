@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset
-from torchvision.models import convnext_tiny, efficientnet_b0, resnet18, resnet34, resnet50
+from torchvision.models import convnext_tiny, densenet121, efficientnet_b0, resnet18, resnet34, resnet50
 from torchvision.transforms import ColorJitter, Compose, Normalize, Resize, ToTensor
 
 from utils import CLASS_NUM, load_records, read_image
@@ -49,13 +49,20 @@ class ImageModel(nn.Module):
         """Torchvision 骨干网络，分类头改为十个独立标签。"""
         super().__init__()
         builders = {"resnet18": resnet18, "resnet34": resnet34, "resnet50": resnet50}
-        if architecture not in {*builders, "efficientnet_b0", "convnext_tiny"} or stem not in {"standard", "small"}:
+        if architecture not in {*builders, "densenet121", "efficientnet_b0", "convnext_tiny"} or stem not in {"standard", "small"}:
             raise ValueError("不支持的网络结构或输入端类型。")
         self.architecture = architecture
         self.stem = stem
         if input_normalization not in {"legacy", "imagenet"}:
             raise ValueError("输入归一化必须为 legacy 或 imagenet。")
         self.input_normalization = input_normalization
+        if architecture == "densenet121":
+            if stem != "standard":
+                raise ValueError("DenseNet121 只支持 standard 输入端。")
+            self.backbone = densenet121(weights=None)
+            features = self.backbone.classifier.in_features
+            self.backbone.classifier = nn.Sequential(nn.Dropout(dropout), nn.Linear(features, output_dim))
+            return
         if architecture == "convnext_tiny":
             if stem != "standard":
                 raise ValueError("ConvNeXt-Tiny 只支持 standard 输入端。")
@@ -81,7 +88,7 @@ class ImageModel(nn.Module):
 
     def forward(self, x):
         """ImageNet 骨干使用对应归一化，兼容原有 ResNet 输入。"""
-        if self.architecture in {"efficientnet_b0", "convnext_tiny"} or self.input_normalization == "imagenet":
+        if self.architecture in {"densenet121", "efficientnet_b0", "convnext_tiny"} or self.input_normalization == "imagenet":
             # 修改：数据集仍按旧 CNN 的 0.5/0.5 归一化；ImageNet 初始化的模型在入口转换到官方均值方差。
             mean = x.new_tensor((0.485, 0.456, 0.406)).view(1, 3, 1, 1)
             std = x.new_tensor((0.229, 0.224, 0.225)).view(1, 3, 1, 1)

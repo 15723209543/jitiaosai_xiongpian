@@ -2,6 +2,7 @@ import csv
 import hashlib
 import json
 import math
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -17,14 +18,15 @@ from predict import evaluate_models, load_predictor, validate_dual_checkpoint
 from utils import (
     ARCHITECTURE, AUGMENT, BATCH_SIZE, CONFIG_PATH, DATA_ROOT, DROPOUT,
     EARLY_STOPPING_PATIENCE, EPOCHS, EXPERIMENT_NAME, GRADIENT_CLIP_NORM,
-    IMAGE_SIZE, LEARNING_RATE, SCRATCH_LEARNING_RATE, LEGACY_CONFIG_PATH, LEGACY_MODEL_PATH, LOSS,
+    IMAGE_SIZE, LEARNING_RATE, LOSS,
     MODEL_PATH, NUM_WORKERS, NUM_THREADS, RECORD_DIR, SECOND_ARCHITECTURE,
     SECOND_LEARNING_RATE, SECOND_FEATURE_LEARNING_RATE, SEED, STEM, THRESHOLD, USE_AMP, WEIGHT_DECAY,
     PRETRAIN_PATH, PRETRAIN_SHA256, PRETRAIN_URL,
-    RESNET_INIT, RESNET_PRETRAIN_PATH, RESNET_PRETRAIN_SHA256, RESNET_PRETRAIN_URL,
-    RESNET_FEATURE_LEARNING_RATE, RESNET_HEAD_LEARNING_RATE,
+    FIRST_INIT, RESNET_PRETRAIN_PATH, RESNET_PRETRAIN_SHA256, RESNET_PRETRAIN_URL,
+    FIRST_FEATURE_LEARNING_RATE, FIRST_HEAD_LEARNING_RATE,
+    DENSENET_PRETRAIN_PATH, DENSENET_PRETRAIN_SHA256, DENSENET_PRETRAIN_URL,
 )
-from utils import CLASS_NUM, ProgressReporter, TrainingLogger, choose_blend_weight, is_lfs_pointer
+from utils import AsymmetricLoss, CLASS_NUM, ProgressReporter, TrainingLogger, choose_blend_weight, is_lfs_pointer
 
 LABEL_NAMES = [
     "Enlarged Cardiomediastinum", "Pneumothorax", "Consolidation",
@@ -118,24 +120,6 @@ def keep_individual_best(name, model, metrics, probabilities, epoch, best):
     return True
 
 
-def load_previous_resnet(model, output=print):
-    """来源：本项目自行编写；只在配置匹配时读取已训练单模型，不改写旧文件。"""
-    if not LEGACY_MODEL_PATH.is_file() or not LEGACY_CONFIG_PATH.is_file():
-        output("未找到完整旧版 ResNet18 参数与配置，模型 A 从随机初始化开始。")
-        return False
-    if is_lfs_pointer(LEGACY_MODEL_PATH):
-        output("旧版 ResNet18 文件是 Git LFS 指针，尚未下载实际权重；模型 A 从随机初始化开始。")
-        return False
-    with LEGACY_CONFIG_PATH.open("r", encoding="utf-8") as file:
-        old_config = json.load(file)
-    if (old_config.get("architecture"), old_config.get("stem"), old_config.get("image_size")) != (ARCHITECTURE, STEM, IMAGE_SIZE):
-        raise ValueError("旧版 ResNet18 配置与当前结构或输入尺寸不匹配，拒绝错误热启动。")
-    state = torch.load(LEGACY_MODEL_PATH, map_location="cpu", weights_only=True)
-    model.load_state_dict(state, strict=True)
-    output("模型 A 已读取旧版 ResNet18 参数: %s（原文件保持不变）" % LEGACY_MODEL_PATH)
-    return True
-
-
 def load_public_pretrain(model, path=PRETRAIN_PATH, expected_sha256=PRETRAIN_SHA256, output=print):
     """来源：本项目自行编写；验证官方 ImageNet 权重哈希，仅初始化 EfficientNet 特征层。"""
     path = Path(path)
@@ -178,13 +162,38 @@ def load_public_resnet(model, path=RESNET_PRETRAIN_PATH,
     return actual_sha256
 
 
-def create_resnet_optimizer(model, feature_lr=RESNET_FEATURE_LEARNING_RATE,
-                            head_lr=RESNET_HEAD_LEARNING_RATE, weight_decay=WEIGHT_DECAY):
-    """来源：复用 EfficientNet 分层学习率；预训练特征层小步更新，十类新分类头较快学习。"""
+def load_public_densenet(model, path=DENSENET_PRETRAIN_PATH,
+                         expected_sha256=DENSENET_PRETRAIN_SHA256, output=print):
+    """来源：官方 DenseNet121 ImageNet 权重；复用公开权重哈希校验，仅迁移卷积特征层。"""
+    path = Path(path)
+    if not path.is_file() or is_lfs_pointer(path):
+        raise FileNotFoundError("缺少实际的 ImageNet DenseNet121 权重: %s" % path)
+    with path.open("rb") as file:
+        actual_sha256 = hashlib.file_digest(file, "sha256").hexdigest()
+    if actual_sha256.lower() != expected_sha256.lower():
+        raise ValueError("DenseNet121 预训练权重 SHA-256 不符: %s" % path)
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    # 官方旧版 DenseNet 权重用 norm.1 / conv.2，torchvision 当前模型用 norm1 / conv2。
+    old_key = re.compile(r"(denselayer\d+\.(?:norm|relu|conv))\.([12]\.(?:weight|bias|running_mean|running_var))")
+    features = {old_key.sub(r"\1\2", name): value for name, value in state.items()
+                if not name.startswith("classifier.")}
+    missing, unexpected = model.backbone.load_state_dict(features, strict=False)
+    if set(missing) != {"classifier.1.weight", "classifier.1.bias"} or unexpected:
+        raise ValueError("DenseNet121 预训练参数名称与当前结构不匹配。")
+    output("模型 A 已校验并载入 DenseNet121 ImageNet 权重: %s，SHA-256=%s" %
+           (path, actual_sha256))
+    return actual_sha256
+
+
+def create_first_optimizer(model, feature_lr=FIRST_FEATURE_LEARNING_RATE,
+                           head_lr=FIRST_HEAD_LEARNING_RATE, weight_decay=WEIGHT_DECAY):
+    """来源：复用 EfficientNet 分层学习率；DenseNet/ResNet 特征层慢更新，十类头快更新。"""
+    head_name = "classifier" if model.architecture == "densenet121" else "fc"
+    head = getattr(model.backbone, head_name)
     return optim.AdamW([
         {"params": (parameter for name, parameter in model.backbone.named_parameters()
-                    if not name.startswith("fc.")), "lr": feature_lr},
-        {"params": model.backbone.fc.parameters(), "lr": head_lr},
+                    if not name.startswith(head_name + ".")), "lr": feature_lr},
+        {"params": head.parameters(), "lr": head_lr},
     ], weight_decay=weight_decay)
 
 
@@ -213,6 +222,13 @@ def should_save_ensemble(candidate_auc, baseline_auc, saved_auc):
             candidate_auc > saved_auc)
 
 
+def update_candidate_patience(candidate_auc, best_candidate_auc, no_improvement):
+    """来源：本项目自行编写；新架构未追上旧模型前，也按自身验证 AUC 进步重置早停。"""
+    if math.isfinite(candidate_auc) and candidate_auc > best_candidate_auc:
+        return candidate_auc, 0
+    return best_candidate_auc, no_improvement + 1
+
+
 def read_existing_dual_score(model_path, config_path, image_size):
     """来源：本项目自行编写；重训前校验已有双模型，并读取其已记录的验证 AUROC。"""
     model_path, config_path = Path(model_path), Path(config_path)
@@ -222,12 +238,15 @@ def read_existing_dual_score(model_path, config_path, image_size):
         raise ValueError("已有双模型参数与配置不完整；拒绝覆盖，请先检查文件。")
     with config_path.open("r", encoding="utf-8") as file:
         config = json.load(file)
-    if (config.get("architectures") != [ARCHITECTURE, SECOND_ARCHITECTURE] or
+    if (config.get("architectures") not in (["resnet18", SECOND_ARCHITECTURE],
+                                            ["densenet121", SECOND_ARCHITECTURE]) or
             config.get("image_size") != image_size or
             config.get("checkpoint_file") != model_path.name):
         raise ValueError("已有双模型配置与当前实验不匹配；拒绝覆盖。")
     checkpoint = torch.load(model_path, map_location="cpu", weights_only=True)
     weight = validate_dual_checkpoint(checkpoint)
+    if set(checkpoint["models"]) != set(config["architectures"]):
+        raise ValueError("已有双模型参数与配置的网络名称不一致；拒绝覆盖。")
     if abs(weight - float(config.get("blend_weight", -1))) > 1e-6:
         raise ValueError("已有双模型权重与配置不匹配；拒绝覆盖。")
     score = float(config.get("best_macro_auc", float("nan")))
@@ -257,7 +276,7 @@ def remove_old_round_metadata(config_path=CONFIG_PATH):
 
 
 def prepare_dual_models(model_path=MODEL_PATH, config_path=CONFIG_PATH):
-    """来源：原双模型恢复流程；修改为默认用公开 ImageNet 权重试训 A，保留旧 PTH 作基线。"""
+    """来源：原双模型恢复流程；修改为新 DenseNet 候选与旧最佳 EfficientNet 配对。"""
     model_path, config_path = Path(model_path), Path(config_path)
     if model_path.is_file() != config_path.is_file():
         raise FileNotFoundError("双模型参数与配置不完整，拒绝重训覆盖。")
@@ -270,25 +289,31 @@ def prepare_dual_models(model_path=MODEL_PATH, config_path=CONFIG_PATH):
         if config.get("image_size") != IMAGE_SIZE:
             raise ValueError("已有双模型输入尺寸与当前设置不一致。")
         models = predictor["models"]
-        if RESNET_INIT == "imagenet":
-            models[ARCHITECTURE] = ImageModel(CLASS_NUM, DROPOUT, ARCHITECTURE, STEM,
-                                              input_normalization="imagenet")
-            load_public_resnet(models[ARCHITECTURE])
-            return models, "ImageNet-1K 公开自然图像权重", config.get("pretrain_sha256")
-        return models, "已有双模型最佳权重", config.get("pretrain_sha256")
+        if FIRST_INIT == "resume":
+            if set(models) != {ARCHITECTURE, SECOND_ARCHITECTURE}:
+                raise ValueError("当前 PTH 不是 %s 双模型；请先用 ImageNet 初始化试训。" % ARCHITECTURE)
+            return models, "已有同架构双模型最佳权重", config.get("pretrain_sha256")
+        first = ImageModel(CLASS_NUM, DROPOUT, ARCHITECTURE, STEM,
+                           input_normalization="imagenet")
+        if ARCHITECTURE == "densenet121":
+            load_public_densenet(first)
+        else:
+            load_public_resnet(first)
+        return {ARCHITECTURE: first, SECOND_ARCHITECTURE: models[SECOND_ARCHITECTURE]}, \
+            "ImageNet-1K 公开自然图像权重", config.get("pretrain_sha256")
+    if FIRST_INIT == "resume":
+        raise FileNotFoundError("没有同架构双模型 PTH，不能使用 CXR_FIRST_INIT=resume。")
     models = {
         ARCHITECTURE: ImageModel(CLASS_NUM, DROPOUT, ARCHITECTURE, STEM,
-                                 input_normalization="imagenet" if RESNET_INIT == "imagenet" else "legacy"),
+                                 input_normalization="imagenet"),
         SECOND_ARCHITECTURE: ImageModel(CLASS_NUM, DROPOUT, SECOND_ARCHITECTURE, "standard"),
     }
-    if RESNET_INIT == "imagenet":
-        load_public_resnet(models[ARCHITECTURE])
-        origin = "ImageNet-1K 公开自然图像权重"
+    if ARCHITECTURE == "densenet121":
+        load_public_densenet(models[ARCHITECTURE])
     else:
-        warm_started = load_previous_resnet(models[ARCHITECTURE])
-        origin = "赛方训练数据的既有模型参数" if warm_started else "随机初始化"
+        load_public_resnet(models[ARCHITECTURE])
     digest = load_public_pretrain(models[SECOND_ARCHITECTURE])
-    return models, origin, digest
+    return models, "ImageNet-1K 公开自然图像权重", digest
 
 
 def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
@@ -310,8 +335,8 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         print("PyTorch版本:", torch.__version__)
         print("CUDA是否可用:", torch.cuda.is_available())
 
-    if output_dim != CLASS_NUM or EPOCHS <= 0 or LOSS not in {"bce", "weighted_bce"}:
-        raise ValueError("要求十类输出、正训练轮数及 bce/weighted_bce 损失。")
+    if output_dim != CLASS_NUM or EPOCHS <= 0 or LOSS not in {"bce", "weighted_bce", "asymmetric"}:
+        raise ValueError("要求十类输出、正训练轮数及 bce/weighted_bce/asymmetric 损失。")
     if train_dataset.image_size != IMAGE_SIZE or valid_dataset.image_size != IMAGE_SIZE:
         raise ValueError("数据集尺寸与当前实验 IMAGE_SIZE 不一致。")
     if valid_dataset.augment:
@@ -327,22 +352,22 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         persistent_workers=NUM_WORKERS > 0, pin_memory=DEVICE.type == "cuda",
     )
     names = (ARCHITECTURE, SECOND_ARCHITECTURE)
-    models, resnet_initialization, pretrain_sha256 = prepare_dual_models()
-    resnet_learning_rate = LEARNING_RATE if resnet_initialization != "随机初始化" else SCRATCH_LEARNING_RATE
+    models, first_initialization, pretrain_sha256 = prepare_dual_models()
+    first_learning_rate = LEARNING_RATE
     for model in models.values():
         model.to(DEVICE)
     pos_weight = calculate_pos_weight(train_dataset) if LOSS == "weighted_bce" else None
-    criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    criterion = AsymmetricLoss() if LOSS == "asymmetric" else nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     initial_lrs = {SECOND_ARCHITECTURE: SECOND_LEARNING_RATE,
                    "efficientnet_b0_features": SECOND_FEATURE_LEARNING_RATE}
-    if RESNET_INIT == "imagenet":
-        initial_lrs["resnet18_features"] = RESNET_FEATURE_LEARNING_RATE
-        initial_lrs["resnet18_head"] = RESNET_HEAD_LEARNING_RATE
+    if FIRST_INIT == "imagenet":
+        initial_lrs[ARCHITECTURE + "_features"] = FIRST_FEATURE_LEARNING_RATE
+        initial_lrs[ARCHITECTURE + "_head"] = FIRST_HEAD_LEARNING_RATE
     else:
-        initial_lrs[ARCHITECTURE] = resnet_learning_rate
+        initial_lrs[ARCHITECTURE] = first_learning_rate
     optimizers = {
-        ARCHITECTURE: create_resnet_optimizer(models[ARCHITECTURE]) if RESNET_INIT == "imagenet" else
-                      optim.AdamW(models[ARCHITECTURE].parameters(), lr=resnet_learning_rate,
+        ARCHITECTURE: create_first_optimizer(models[ARCHITECTURE]) if FIRST_INIT == "imagenet" else
+                      optim.AdamW(models[ARCHITECTURE].parameters(), lr=first_learning_rate,
                                   weight_decay=WEIGHT_DECAY),
         SECOND_ARCHITECTURE: create_second_optimizer(models[SECOND_ARCHITECTURE]),
     }
@@ -357,11 +382,20 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     history_path = logger.path.with_suffix(".csv")
     logger.write("实验: %s | 输入=%d, device=%s, 训练图片=%d, 验证图片=%d" %
                  (EXPERIMENT_NAME, IMAGE_SIZE, DEVICE, len(train_dataset), len(valid_dataset)))
-    logger.write("两个模型独立训练，共用同一批全部训练图片；初始化=%s；EfficientNet-B0源于 ImageNet-1K 公开权重。" % resnet_initialization)
+    logger.write("两个模型独立训练，共用同一批全部训练图片；模型 A=%s，初始化=%s；模型 B=EfficientNet-B0。" %
+                 (ARCHITECTURE, first_initialization))
     logger.write("模型 B 公开权重: %s | SHA-256: %s" % (PRETRAIN_URL, pretrain_sha256))
-    if RESNET_INIT == "imagenet":
+    first_url, first_hash = ((DENSENET_PRETRAIN_URL, DENSENET_PRETRAIN_SHA256)
+                             if ARCHITECTURE == "densenet121" else
+                             (RESNET_PRETRAIN_URL, RESNET_PRETRAIN_SHA256))
+    if FIRST_INIT == "resume" and CONFIG_PATH.is_file():
+        with CONFIG_PATH.open("r", encoding="utf-8") as file:
+            previous_config = json.load(file)
+        first_url = previous_config.get("first_pretrain_url", previous_config.get("resnet_pretrain_url"))
+        first_hash = previous_config.get("first_pretrain_sha256", previous_config.get("resnet_pretrain_sha256"))
+    if FIRST_INIT == "imagenet":
         logger.write("模型 A 公开权重: %s | SHA-256: %s；已有双模型PTH只作比较基线，不会在训练前覆盖。" %
-                     (RESNET_PRETRAIN_URL, RESNET_PRETRAIN_SHA256))
+                     (first_url, first_hash))
     logger.write("AdamW | 学习率=%s, batch=%d, dropout=%g, loss=%s, augment=%s, AMP=%s" %
                  (initial_lrs, train_batch_size, DROPOUT, LOSS,
                   train_dataset.augment, amp_enabled))
@@ -374,7 +408,7 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     for name in names:
         logger.write("%s 参数量: %d" % (name, sum(p.numel() for p in models[name].parameters())))
     logger.write("指标记录: %s" % history_path)
-    logger.write("本次训练从 epoch 1 重新计数；仅加载上次最佳模型权重和 AUROC，不继承旧轮次或优化器状态。")
+    logger.write("本次训练从 epoch 1 重新计数；模型 B 继承已评分最佳权重，模型 A 按初始化选项加载；不继承旧轮次或优化器状态。")
 
     baseline_metrics, baseline_studies = evaluate_models(
         models, valid_dataset, BATCH_SIZE, DEVICE, THRESHOLD, logger.write)
@@ -391,7 +425,7 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     baseline_weight, baseline_combo = choose_blend_weight(
         baseline_studies["labels"], best[names[0]]["probabilities"],
         best[names[1]]["probabilities"], THRESHOLD)
-    logger.write("epoch 0 | 双模型融合 acc=%.5f, auc=%.8f, f1=%.5f, ResNet权重=%.1f（仅基线，不保存）" %
+    logger.write("epoch 0 | 双模型融合 acc=%.5f, auc=%.8f, f1=%.5f, 模型A权重=%.1f（仅基线，不保存）" %
                  (baseline_combo["accuracy"], baseline_combo["macro_auc"],
                   baseline_combo["macro_f1"], baseline_weight))
 
@@ -401,13 +435,14 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         logger.write("已有双模型参数的验证 AUROC=%.8f；新结果必须同时超过该值和 epoch 0 基线才覆盖。" %
                      saved_before_training)
     best_combo_auc, best_combo_epoch, best_combo_metrics = saved_before_training, None, None
+    best_candidate_auc = baseline_combo["macro_auc"]
     no_improvement = 0
-    fields = ["epoch", "resnet_train_loss", "efficientnet_train_loss",
-              "resnet_train_accuracy", "efficientnet_train_accuracy",
-              "resnet_valid_loss", "efficientnet_valid_loss",
-              "resnet_valid_accuracy", "efficientnet_valid_accuracy",
-              "resnet_valid_auc", "efficientnet_valid_auc",
-              "ensemble_accuracy", "ensemble_auc", "ensemble_f1", "resnet_blend_weight"]
+    fields = ["epoch", "first_train_loss", "second_train_loss",
+              "first_train_accuracy", "second_train_accuracy",
+              "first_valid_loss", "second_valid_loss",
+              "first_valid_accuracy", "second_valid_accuracy",
+              "first_valid_auc", "second_valid_auc",
+              "ensemble_accuracy", "ensemble_auc", "ensemble_f1", "first_blend_weight"]
     for epoch in range(1, EPOCHS + 1):
         started = time.time()
         for model in models.values():
@@ -453,6 +488,7 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         if (studies["study_ids"] != baseline_studies["study_ids"] or
                 not np.array_equal(studies["labels"], baseline_studies["labels"])):
             raise ValueError("验证集 Study 或标签在训练期间发生变化，拒绝融合。")
+        individual_improved = {}
         for name in names:
             previous = best[name]["macro_auc"]
             score = metrics[name]["macro_auc"]
@@ -460,6 +496,7 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                 schedulers[name].step(score)
             updated = keep_individual_best(name, models[name], metrics[name],
                                            studies["probabilities"][name], epoch, best)
+            individual_improved[name] = updated
             logger.write("epoch %d | %s 本轮 acc=%.5f, auc=%.8f, 上次最佳 auc=%.8f, 本轮 f1=%.5f，%s" %
                          (epoch, name, metrics[name]["accuracy"], score, previous, metrics[name]["macro_f1"],
                           "更新该模型参数" if updated else "保留该模型最佳参数"))
@@ -471,17 +508,21 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         previous_combo = max(best_combo_auc, baseline_combo["macro_auc"])
         improved_combo = should_save_ensemble(
             combo["macro_auc"], baseline_combo["macro_auc"], best_combo_auc)
+        best_candidate_auc, no_improvement = update_candidate_patience(
+            combo["macro_auc"], best_candidate_auc, no_improvement)
+        if individual_improved[names[0]]:
+            no_improvement = 0
         if improved_combo:
             config = {
                 "experiment_name": EXPERIMENT_NAME,
                 "architectures": list(names), "stem": STEM,
-                "pretrained": {"resnet18": resnet_initialization,
-                               "efficientnet_b0": "ImageNet-1K 公开自然图像权重"},
+                "pretrained": {ARCHITECTURE: first_initialization,
+                               SECOND_ARCHITECTURE: "ImageNet-1K 公开自然图像权重"},
                 "pretrain_url": PRETRAIN_URL, "pretrain_sha256": pretrain_sha256,
-                "resnet_pretrain_url": RESNET_PRETRAIN_URL if RESNET_INIT == "imagenet" else None,
-                "resnet_pretrain_sha256": RESNET_PRETRAIN_SHA256 if RESNET_INIT == "imagenet" else None,
-                "input_normalization": {"resnet18": models[ARCHITECTURE].input_normalization,
-                                        "efficientnet_b0": "imagenet"},
+                "first_pretrain_url": first_url,
+                "first_pretrain_sha256": first_hash,
+                "input_normalization": {ARCHITECTURE: models[ARCHITECTURE].input_normalization,
+                                        SECOND_ARCHITECTURE: "imagenet"},
                 "label_names": LABEL_NAMES, "category_ids": CATEGORY_IDS,
                 "image_size": IMAGE_SIZE, "batch_size": BATCH_SIZE,
                 "train_batch_size": train_batch_size,
@@ -505,24 +546,21 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
             save_best_checkpoint({name: best[name]["state"] for name in names}, config,
                                  MODEL_PATH, CONFIG_PATH)
             best_combo_auc, best_combo_epoch, best_combo_metrics = combo["macro_auc"], epoch, combo
-            no_improvement = 0
-        else:
-            no_improvement += 1
 
         record = {
-            "epoch": epoch, "resnet_train_loss": total_loss[names[0]] / total_samples,
-            "efficientnet_train_loss": total_loss[names[1]] / total_samples,
-            "resnet_train_accuracy": total_correct[names[0]] / total_labels,
-            "efficientnet_train_accuracy": total_correct[names[1]] / total_labels,
-            "resnet_valid_loss": metrics[names[0]]["loss"],
-            "efficientnet_valid_loss": metrics[names[1]]["loss"],
-            "resnet_valid_accuracy": metrics[names[0]]["accuracy"],
-            "efficientnet_valid_accuracy": metrics[names[1]]["accuracy"],
-            "resnet_valid_auc": metrics[names[0]]["macro_auc"],
-            "efficientnet_valid_auc": metrics[names[1]]["macro_auc"],
+            "epoch": epoch, "first_train_loss": total_loss[names[0]] / total_samples,
+            "second_train_loss": total_loss[names[1]] / total_samples,
+            "first_train_accuracy": total_correct[names[0]] / total_labels,
+            "second_train_accuracy": total_correct[names[1]] / total_labels,
+            "first_valid_loss": metrics[names[0]]["loss"],
+            "second_valid_loss": metrics[names[1]]["loss"],
+            "first_valid_accuracy": metrics[names[0]]["accuracy"],
+            "second_valid_accuracy": metrics[names[1]]["accuracy"],
+            "first_valid_auc": metrics[names[0]]["macro_auc"],
+            "second_valid_auc": metrics[names[1]]["macro_auc"],
             "ensemble_accuracy": combo["accuracy"],
             "ensemble_auc": combo["macro_auc"], "ensemble_f1": combo["macro_f1"],
-            "resnet_blend_weight": blend_weight,
+            "first_blend_weight": blend_weight,
         }
         with history_path.open("a", encoding="utf-8", newline="") as file:
             writer = csv.DictWriter(file, fieldnames=fields)
@@ -530,17 +568,20 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                 writer.writeheader()
             writer.writerow(record)
         logger.write("epoch %d/%d | A loss=%.5f, acc=%.5f | B loss=%.5f, acc=%.5f" %
-                     (epoch, EPOCHS, record["resnet_train_loss"], record["resnet_train_accuracy"],
-                      record["efficientnet_train_loss"], record["efficientnet_train_accuracy"]))
+                     (epoch, EPOCHS, record["first_train_loss"], record["first_train_accuracy"],
+                      record["second_train_loss"], record["second_train_accuracy"]))
         logger.write("双模型 | 本轮最佳权重融合 acc=%.5f, auc=%.8f, 上次已保存 auc=%s, f1=%.5f, A权重=%.1f，%s | %.1fs" %
                      (combo["accuracy"], combo["macro_auc"],
                       "无" if not math.isfinite(previous_combo) else "%.8f" % previous_combo,
                       combo["macro_f1"], blend_weight,
                       "已更新双模型PTH" if improved_combo else "保留原双模型PTH",
                       time.time() - started))
+        logger.write("早停依据 | 本次候选最佳融合 auc=%.8f，模型A最佳 auc=%.8f，连续无进步=%d/%d" %
+                     (best_candidate_auc, best[names[0]]["macro_auc"],
+                      no_improvement, EARLY_STOPPING_PATIENCE))
         logger.write("双模型各类 AUC: %s" % combo["per_class_auc"])
         if no_improvement >= EARLY_STOPPING_PATIENCE:
-            logger.write("双模型验证 AUC 连续%d轮未提高，提前停止。" % no_improvement)
+            logger.write("候选融合及模型A验证 AUC 连续%d轮未提高，提前停止。" % no_improvement)
             break
 
     if best_combo_metrics is None:

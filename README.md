@@ -1,13 +1,13 @@
 # 2026 胸部 X 光多标签分类竞赛工程
 
-正式代码仅有 `submission/code/train.py`、`predict.py`、`model.py`、`utils.py` 四份 Python 文件，另附 `requirements.txt`。训练使用 ResNet18 + EfficientNet-B0 双模型；预测写 `submission/submission.csv`。当前 CSV 对应已核对官网 **73.51 分**的权重，重新预测会覆盖它，请先确认是否要采用新模型。
+正式代码仅有 `submission/code/train.py`、`predict.py`、`model.py`、`utils.py` 四份 Python 文件，另附 `requirements.txt`。下一次训练默认试验 DenseNet121 + EfficientNet-B0 双模型及非对称损失（ASL）；当前模型和 CSV 仍对应官网 **73.51 分**的旧版 ResNet18 + EfficientNet-B0。只有新方案验证集 Macro-AUROC 严格提高才替换模型参数；训练不会改写 CSV。
 
 ## 当前做法
 
 - 十类多标签，按同一 `(Subject_id, Study_id)` 的多张胸片平均概率；每个 Study 固定输出类别 1—10 共十行，表头为 `Subject_id,Study_id,Predict_class,Probability`。
-- 默认将官方 ImageNet-1K 权重载入 ResNet18 特征层，EfficientNet-B0 保留当前最佳参数；已有双模型只作验证基线，只有新组合验证 Macro-AUROC 更高才覆盖。设置 `CXR_RESNET_INIT=resume` 可恢复旧续训方式。
+- 默认将官方 ImageNet-1K 权重载入 DenseNet121 特征层，EfficientNet-B0 保留当前最佳参数；已有双模型只作验证基线，只有新组合验证 Macro-AUROC 更高才覆盖。`CXR_FIRST_INIT=resume` 仅在已保存同架构双模型后可用。训练损失默认 ASL，可用 `CXR_LOSS=weighted_bce` 做原方案对照。
 - `valid` 仅用于验证、早停和融合权重选择；`test` 不进入训练或任何参数拟合。推理为固定 FP32、`eval`、无梯度。
-- 预处理统一缩放到 224×224，不裁剪；新 ImageNet 初始化的 ResNet18 和 EfficientNet-B0 在网络入口转换到 ImageNet 均值方差。旧权重仍按原归一化推理。
+- 预处理统一缩放到 224×224，不裁剪；新 DenseNet121 与 EfficientNet-B0 在网络入口转换到 ImageNet 均值方差。旧 ResNet18 权重仍按原归一化推理。
 
 ## 目录
 
@@ -33,24 +33,24 @@
 路径配置在 `code/utils.py`。数据集须与 `submission/` 同级，目录名为 `cxr_first/`（或 `dataset/`），其中有 `train.csv`、`valid.csv`、`test.csv` 和对应图片目录。若目录另有名称，可设置 `CXR_DATA_ROOT` 为绝对路径或相对于项目根目录的路径。代码不依赖 PyCharm 工作目录，也不向上搜索其他项目数据。
 
 ```powershell
-python submission/code/train.py           # 默认试训 ImageNet ResNet18；不改写提交 CSV
+python submission/code/train.py           # 默认试训 DenseNet121 + ASL；不改写提交 CSV
 python submission/code/predict.py         # 仅需生成新双模型 CSV 时执行；会覆盖现有 73.51 分文件
 python submission/cost.py pictures_100 pictures_5
 ```
 
-`train.py` 先验证 epoch 0 候选基线，再逐轮打印进度、累计图片级 ACC/损失，以及整轮 Study 级验证 ACC、Macro-AUROC；仅当候选验证 AUROC 同时严格高于本次基线和当前配置中已保存的 AUROC 时覆盖最佳参数，ACC 不作为更新依据，不写答案 CSV。默认最多 30 轮，连续 10 轮无提升提前停止。训练日志见 `说明文档/训练记录/`。论文方法不保证官网分数提升。
+`train.py` 先验证 epoch 0 候选基线，再逐轮打印进度、累计图片级 ACC/损失，以及整轮 Study 级验证 ACC、Macro-AUROC；仅当候选验证 AUROC 同时严格高于本次基线和当前配置中已保存的 AUROC 时覆盖最佳参数，ACC 不作为更新依据，不写答案 CSV。默认最多 30 轮；早停按新候选自身的融合 AUC 或模型 A 的进步计数，不会因暂时没追上旧模型就立刻停训。连续 10 轮均无进步才停止。训练日志见 `说明文档/训练记录/`。论文方法不保证官网分数提升。
 
-每次重新启动训练都从第 1 轮计数；默认预训练试验保留旧 EfficientNet 最佳权重和旧组合 AUROC，不继承旧轮次、优化器或学习率调度状态。改用 `CXR_RESNET_INIT=resume` 时才加载旧 ResNet18 最佳权重继续训练。轮次只记录在本次独立训练日志中，不再写入模型配置文件；若本次无提升，原模型不变。
+每次重新启动训练都从第 1 轮计数；默认试验保留旧 EfficientNet 最佳权重和旧组合 AUROC，DenseNet121 从公开自然图像权重开始，不继承旧轮次、优化器或学习率调度状态。若新版曾超过旧版并保存，可设 `CXR_FIRST_INIT=resume` 从新版权重继续训练；若当前 PTH 仍是旧 ResNet18，该选项会明确报错。若本次无提升，原模型不变。
 
-`predict.py` 读取双模型参数，写入 `submission/submission.csv`。当前评分文件对应 2218 张图、1414 个 Study、14140 条数据行；每个 Study 都有 1—10 类完整概率。没有测试集标签，不能报告测试准确率。
+`predict.py` 根据模型配置自动识别旧版 ResNet18 或新版 DenseNet121，写入 `submission/submission.csv`。当前评分文件对应 2218 张图、1414 个 Study、14140 条数据行；每个 Study 都有 1—10 类完整概率。没有测试集标签，不能报告测试准确率。**在新模型真正训练并获得更高验证 AUC 前，不要运行它覆盖已评分 CSV。**
 
-`cost.py` 使用与 `predict.py` 相同的模型加载和推理函数，只对主办方给的 100 张抽样图片做单图 batch=1 串行三轮计时，另以 5 张预热。若本地存在完整官方测试清单和图片，它会在计时之外按正式多视图 Study 逻辑核对新 `submission.csv`；缺少完整测试集时明确报告“无法核对”，绝不虚报 0 差异。两种结果必须分开理解：多视图 Study 的平均概率不能由抽中的一张图单独重现，此处需向主办方确认第 7 条的逐一比对口径。平均单张上限为 **100 秒**，最终以指定硬件复测为准。
+`cost.py` 使用与 `predict.py` 相同的模型加载和推理函数，只对主办方给的 100 张抽样图片做单图 batch=1 串行三轮计时，另以 5 张预热。若本地存在完整官方测试清单和图片，它会在计时之外按正式多视图 Study 逻辑核对新 `submission.csv`；缺少完整测试集时明确报告“无法核对”，绝不虚报 0 差异。两种结果必须分开理解：多视图 Study 的平均概率不能由抽中的一张图单独重现，此处需向主办方确认第 7 条的逐一比对口径。新补充说明要求平均单张 **≤100 ms** 才正常认定，100–150 ms 仅有一次优化复测机会，超过 150 ms 不予复测；最终以指定硬件复测为准。本方案尚未在指定硬件测时，不能保证达标。
 
 ## 两种提交物
 
 1. 用于评分的 `submission.csv`：由 `predict.py` 生成，四列、每 Study 十行。
 2. 合规核查材料 ZIP：按规程附录 A，以 `submission/` 的内容作为压缩包根目录，且只包含上图所列目录和文件。模型文件清单已并入核验表，不额外放 TXT。上传前须如实填写指定硬件耗时。
 
-预训练来源与哈希见 [说明文档](说明文档/相关文档/预训练权重来源与核验.md)及核验表。不能使用医学预训练、外部医学数据、测试集拟合或测试时训练。模型权重及必要配置解压后须符合 500MB 限额。
+预训练来源与哈希见 [说明文档](说明文档/相关文档/预训练权重来源与核验.md)。不能使用医学预训练、外部医学数据、测试集拟合或测试时训练。模型权重及必要配置解压后须符合 500MB 限额。**新增 DenseNet 权重是候选材料，现有核验表与 CSV 仍对应旧 73.51 分模型；重新训练、预测并核验哈希和耗时后，才能更新核验表与最终提交包。**
 
 历史实验与旧代码可从 Git 历史记录和 [实验归档](说明文档/实验归档/) 查阅；不进入当前正式提交目录。本项目仅用于竞赛研究，不用于临床诊断。
