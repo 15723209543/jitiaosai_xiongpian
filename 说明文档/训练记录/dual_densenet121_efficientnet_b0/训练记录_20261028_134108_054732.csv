@@ -1,0 +1,2 @@
+epoch,first_train_loss,second_train_loss,first_train_accuracy,second_train_accuracy,first_valid_loss,second_valid_loss,first_valid_accuracy,second_valid_accuracy,first_valid_auc,second_valid_auc,ensemble_accuracy,ensemble_auc,ensemble_f1,first_blend_weight
+1,0.13200132096627756,0.10062761796894219,0.46352820986026894,0.7165996572633799,0.7312733739740235,0.6009948938959259,0.46367869615832363,0.6367869615832363,0.7362256828677577,0.7642829635899386,0.7656577415599535,0.7761884669285155,0.414397398140277,0.5
