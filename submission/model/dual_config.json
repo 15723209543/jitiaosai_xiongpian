@@ -1,16 +1,22 @@
 {
-  "experiment_name": "dual_resnet18_efficientnet_b0",
+  "experiment_name": "dual_densenet121_efficientnet_b0",
   "architectures": [
-    "resnet18",
+    "densenet121",
     "efficientnet_b0"
   ],
   "stem": "standard",
   "pretrained": {
-    "resnet18": "已有双模型最佳权重",
+    "densenet121": "ImageNet-1K 公开自然图像权重",
     "efficientnet_b0": "ImageNet-1K 公开自然图像权重"
   },
   "pretrain_url": "https://download.pytorch.org/models/efficientnet_b0_rwightman-7f5810bc.pth",
   "pretrain_sha256": "7f5810bc96def8f7552d5b7e68d53c4786f81167d28291b21c0d90e1fca14934",
+  "first_pretrain_url": "https://download.pytorch.org/models/densenet121-a639ec97.pth",
+  "first_pretrain_sha256": "a639ec97d7c33b07ae66f0b5fb7d0192f95a3b11b7576c66c0126c2a727c4395",
+  "input_normalization": {
+    "densenet121": "imagenet",
+    "efficientnet_b0": "imagenet"
+  },
   "label_names": [
     "Enlarged Cardiomediastinum",
     "Pneumothorax",
@@ -51,49 +57,39 @@
   ],
   "checkpoint_file": "best_dual_model.pth",
   "blend_weight": 0.5,
-  "best_macro_auc": 0.7808698176649712,
-  "best_macro_f1": 0.3830644606365772,
+  "best_macro_auc": 0.7836995447149077,
+  "best_macro_f1": 0.4131194638527046,
   "best_individual_auc": {
-    "resnet18": 0.7540609937959821,
-    "efficientnet_b0": 0.7742261114519582
+    "densenet121": 0.7629482667121779,
+    "efficientnet_b0": 0.7742757753420753
   },
   "per_class_auc": [
-    0.685129740518962,
-    0.8329058985993293,
-    0.7462431146050591,
-    0.7084665724696958,
-    0.8592099111734456,
-    0.7602929237702338,
-    0.7556209058799732,
-    0.7141418532203144,
-    0.8867728265057147,
-    0.8599144299069839
+    0.6939620758483034,
+    0.8383967909515355,
+    0.7272046633509813,
+    0.7139510671525248,
+    0.865135577372604,
+    0.7731746110641682,
+    0.7481989761782508,
+    0.7170397739621821,
+    0.8932451521767047,
+    0.8666867590918224
   ],
   "optimizer": "AdamW",
   "learning_rates": {
-    "resnet18": 3e-05,
     "efficientnet_b0": 0.0003,
-    "efficientnet_b0_features": 1e-05
+    "efficientnet_b0_features": 1e-05,
+    "densenet121_features": 1e-05,
+    "densenet121_head": 0.0003
   },
   "weight_decay": 0.0001,
-  "loss": "weighted_bce",
-  "pos_weight": [
-    5.739497661590576,
-    4.848762512207031,
-    4.794512748718262,
-    3.4976160526275635,
-    2.902344226837158,
-    2.104344367980957,
-    2.090830087661743,
-    1.8780118227005005,
-    1.8899590969085693,
-    1.182761549949646
-  ],
+  "loss": "asymmetric",
+  "pos_weight": null,
   "augmentation": true,
   "amp": true,
   "gradient_clip_norm": 5.0,
   "seed": 0,
   "early_stopping_patience": 10,
   "selection_metric": "study_macro_auc",
-  "saved_at": "2026-10-27T07:30:57+08:00"
+  "saved_at": "2026-10-28T07:47:57+08:00"
 }

@@ -1,0 +1,20 @@
+实验: dual_densenet121_efficientnet_b0 | 输入=224, device=cuda:0, 训练图片=30344, 验证图片=1422
+两个模型独立训练，共用同一批全部训练图片；模型 A=densenet121，初始化=ImageNet-1K 公开自然图像权重；模型 B=EfficientNet-B0。
+模型 B 公开权重: https://download.pytorch.org/models/efficientnet_b0_rwightman-7f5810bc.pth | SHA-256: 7f5810bc96def8f7552d5b7e68d53c4786f81167d28291b21c0d90e1fca14934
+模型 A 公开权重: https://download.pytorch.org/models/densenet121-a639ec97.pth | SHA-256: a639ec97d7c33b07ae66f0b5fb7d0192f95a3b11b7576c66c0126c2a727c4395；已有双模型PTH只作比较基线，不会在训练前覆盖。
+AdamW | 学习率={'efficientnet_b0': 0.0003, 'efficientnet_b0_features': 1e-05, 'densenet121_features': 1e-05, 'densenet121_head': 0.0003}, batch=16, dropout=0.2, loss=asymmetric, augment=True, AMP=True
+训练 loss 为asymmetric；验证 loss 为普通 BCE。
+densenet121 参数量: 6964106
+efficientnet_b0 参数量: 4020358
+指标记录: C:\Users\27616\Desktop\胸片题\说明文档\训练记录\dual_densenet121_efficientnet_b0\训练记录_20261027_224550_439880.csv
+本次训练从 epoch 1 重新计数；模型 B 继承已评分最佳权重，模型 A 按初始化选项加载；不继承旧轮次或优化器状态。
+双模型验证（图片） 开始，进度: 0/1422, A acc=待计算, B acc=待计算
+双模型验证（图片） 进行中，进度: 0/1422, A acc=待计算, B acc=待计算, time: 20.14s
+双模型验证（图片） 进行中，进度: 1422/1422, A loss=0.72461, acc=0.51617 | B loss=0.36747, acc=0.83003（图片级累计）, time: 40.14s
+epoch 0 | densenet121 验证 loss=0.72461, acc=0.51758, auc=0.44483085, f1=0.10916
+epoch 0 | efficientnet_b0 验证 loss=0.36747, acc=0.81863, auc=0.77425025, f1=0.40154
+epoch 0 | 双模型融合 acc=0.81886, auc=0.77381815, f1=0.40173, 模型A权重=0.1（仅基线，不保存）
+已有双模型参数的验证 AUROC=0.78086982；新结果必须同时超过该值和 epoch 0 基线才覆盖。
+训练 epoch 1/30（图片） 开始，进度: 0/30344, A acc=待计算, B acc=待计算
+训练 epoch 1/30（图片） 进行中，进度: 0/30344, A acc=待计算, B acc=待计算, time: 20.01s
+训练 epoch 1/30（图片） 进行中，进度: 176/30344, A loss=0.15164, acc=0.46250 | B loss=0.10383, acc=0.86420（图片级累计）, time: 40.01s
