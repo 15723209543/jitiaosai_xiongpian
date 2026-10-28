@@ -1,2 +1,4 @@
 submission/model/*.pth filter=lfs diff=lfs merge=lfs -text
 submission/pretrain_model/*.pth filter=lfs diff=lfs merge=lfs -text
+submission2/pretrain_model/resnet18-f37072fd.pth filter=lfs diff=lfs merge=lfs -text
+submission2/model/best_dual_model.pth filter=lfs diff=lfs merge=lfs -text

@@ -108,8 +108,7 @@ def load_public_resnet(model, path=RESNET_PRETRAIN_PATH,
     path = Path(path)
     if not path.is_file() or is_lfs_pointer(path):
         raise FileNotFoundError("缺少实际的 ImageNet ResNet18 权重: %s" % path)
-    with path.open("rb") as file:
-        actual_sha256 = hashlib.file_digest(file, "sha256").hexdigest()
+    actual_sha256 = file_sha256(path)
     if actual_sha256.lower() != expected_sha256.lower():
         raise ValueError("ResNet18 预训练权重 SHA-256 不符: %s" % path)
     state = torch.load(path, map_location="cpu", weights_only=True)
@@ -134,8 +133,12 @@ def create_resnet_optimizer(model, feature_lr=RESNET_FEATURE_LEARNING_RATE,
 
 
 def file_sha256(path):
+    """来源：本项目自行编写；分块计算 SHA-256，兼容旧版 Python。"""
+    digest = hashlib.sha256()
     with Path(path).open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def load_required_pair(model_path, config_path):

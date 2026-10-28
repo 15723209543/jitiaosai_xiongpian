@@ -110,7 +110,7 @@ if RESNET_INIT not in {"imagenet", "resume"}:
 def is_lfs_pointer(path):
     """识别尚未下载实际权重的 Git LFS 文本指针。"""
     with Path(path).open("rb") as file:
-        return file.read(128).startswith(b"version https://git-lfs.github.com/spec/v1\n")
+        return file.read(128).startswith(b"version https://git-lfs.github.com/spec/v1")
 
 
 class TrainingLogger:
