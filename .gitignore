@@ -15,6 +15,7 @@ __pycache__/
 
 # 本计划的临时验证文件
 /tmp/
+/.venv/
 /.superpowers/
 /submission/model/*.tmp
 /submission/model/*.backup

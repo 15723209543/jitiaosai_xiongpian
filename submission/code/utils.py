@@ -26,6 +26,29 @@ from PIL import Image                           # 读取普通图片
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
 CLASS_NUM = 10
 
+
+def parse_gpu_memory_fraction(value):
+    """解析本进程 CUDA 显存分配比例上限。"""
+    if value is None or value == "":
+        return None
+    try:
+        fraction = float(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError("CXR_GPU_MEMORY_FRACTION 必须是 (0,1] 内的数字。") from error
+    if not 0 < fraction <= 1:
+        raise ValueError("CXR_GPU_MEMORY_FRACTION 必须位于 (0,1]。")
+    return fraction
+
+
+def parse_min_free_gpu_mb(value):
+    try:
+        amount = int(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError("CXR_MIN_FREE_GPU_MB 必须是非负整数。") from error
+    if amount < 0:
+        raise ValueError("CXR_MIN_FREE_GPU_MB 必须是非负整数。")
+    return amount
+
 # 修改：规程的 code/ 仅有四份 Python 文件，原 settings.py 的必要配置归入工具文件。
 ARCHITECTURE = os.environ.get("CXR_FIRST_ARCH", "densenet121").lower()
 EXPERIMENT_NAME = "dual_%s_efficientnet_b0" % ARCHITECTURE
@@ -35,6 +58,8 @@ IMAGE_SIZE = 224
 BATCH_SIZE = int(os.environ.get("CXR_BATCH_SIZE", "16"))
 NUM_WORKERS = int(os.environ.get("CXR_NUM_WORKERS", "2"))
 NUM_THREADS = int(os.environ.get("CXR_NUM_THREADS", str(min(8, os.cpu_count() or 1))))
+GPU_MEMORY_FRACTION = parse_gpu_memory_fraction(os.environ.get("CXR_GPU_MEMORY_FRACTION"))
+MIN_FREE_GPU_MB = parse_min_free_gpu_mb(os.environ.get("CXR_MIN_FREE_GPU_MB", "0"))
 EPOCHS = int(os.environ.get("CXR_EPOCHS", "10"))
 LEARNING_RATE = 3e-5
 SECOND_LEARNING_RATE = 3e-4
@@ -53,8 +78,8 @@ if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", EXPERIMENT_NAME):
     raise ValueError("EXPERIMENT_NAME 只能包含字母、数字、下划线、点和连字符。")
 if ARCHITECTURE not in {"resnet18", "densenet121"}:
     raise ValueError("CXR_FIRST_ARCH 必须为 resnet18 或 densenet121。")
-if STEM not in {"standard", "small"} or LOSS not in {"bce", "weighted_bce", "asymmetric"}:
-    raise ValueError("STEM 必须为 standard/small，CXR_LOSS 必须为 bce/weighted_bce/asymmetric。")
+if STEM not in {"standard", "small"} or LOSS not in {"bce", "weighted_bce", "asymmetric", "cb_asymmetric"}:
+    raise ValueError("STEM 必须为 standard/small，CXR_LOSS 必须为 bce/weighted_bce/asymmetric/cb_asymmetric。")
 if IMAGE_SIZE < 32 or BATCH_SIZE < 2 or NUM_WORKERS < 0 or NUM_THREADS < 1 or EPOCHS < 1:
     raise ValueError("输入尺寸至少32，批量至少2，进程数非负，线程数和轮数大于0。")
 if not 0 <= DROPOUT < 1 or not 0 < THRESHOLD < 1:
@@ -110,13 +135,41 @@ def is_lfs_pointer(path):
         return file.read(128).startswith(b"version https://git-lfs.github.com/spec/v1\n")
 
 
+def class_balanced_positive_weights(records, beta=0.9995):
+    """按唯一 Study 的阳性数计算 effective-number 权重，避免多视图重复计数。"""
+    if not 0 <= beta < 1:
+        raise ValueError("beta 必须位于 [0,1)。")
+    by_study = {}
+    for record in records:
+        key = (record["subject_id"], record["study_id"])
+        labels = torch.as_tensor(record["labels"], dtype=torch.float64)
+        if key in by_study and not torch.equal(by_study[key], labels):
+            raise ValueError("同一 Study 的标签不一致。")
+        by_study[key] = labels
+    if not by_study:
+        raise ValueError("训练记录不能为空。")
+    counts = torch.stack(list(by_study.values())).sum(dim=0)
+    if (counts <= 0).any():
+        raise ValueError("类别平衡损失要求每类至少有一个阳性 Study。")
+    effective = (1 - beta ** counts) / (1 - beta) if beta else counts.new_ones(counts.shape)
+    weights = (1 / effective)
+    return (weights / weights.mean()).float()
+
+
 class AsymmetricLoss(nn.Module):
     """来源：ICCV 2021《Asymmetric Loss for Multi-Label Classification》；负类较强聚焦。"""
 
-    def __init__(self, gamma_neg=4, gamma_pos=0, clip=0.05, eps=1e-8):
+    def __init__(self, gamma_neg=4, gamma_pos=0, clip=0.05, eps=1e-8, pos_weight=None):
         """来源：论文官方实现参数；只设固定训练超参，不读取验证/测试数据。"""
         super().__init__()
         self.gamma_neg, self.gamma_pos, self.clip, self.eps = gamma_neg, gamma_pos, clip, eps
+        if pos_weight is not None:
+            weight = torch.as_tensor(pos_weight, dtype=torch.float32)
+            if weight.ndim != 1 or not torch.isfinite(weight).all() or (weight <= 0).any():
+                raise ValueError("pos_weight 必须是一维正有限向量。")
+            self.register_buffer("pos_weight", weight)
+        else:
+            self.pos_weight = None
 
     def forward(self, logits, targets):
         """来源：论文的正负类非对称聚焦；修改为逐标签平均以沿用当前学习率。"""
@@ -127,7 +180,10 @@ class AsymmetricLoss(nn.Module):
         with torch.no_grad():
             weights = targets * (1 - positive).pow(self.gamma_pos) + \
                 (1 - targets) * (1 - negative).pow(self.gamma_neg)
-        log_likelihood = targets * positive.log() + (1 - targets) * negative.log()
+        positive_term = targets * positive.log()
+        if self.pos_weight is not None:
+            positive_term = positive_term * self.pos_weight.to(logits.device)
+        log_likelihood = positive_term + (1 - targets) * negative.log()
         return -(weights * log_likelihood).mean()
 
 

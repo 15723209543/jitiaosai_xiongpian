@@ -18,7 +18,7 @@ from predict import evaluate_models, load_predictor, validate_dual_checkpoint
 from utils import (
     ARCHITECTURE, AUGMENT, BATCH_SIZE, CONFIG_PATH, DATA_ROOT, DROPOUT,
     EARLY_STOPPING_PATIENCE, EPOCHS, EXPERIMENT_NAME, GRADIENT_CLIP_NORM,
-    IMAGE_SIZE, LEARNING_RATE, LOSS,
+    IMAGE_SIZE, LEARNING_RATE, LOSS, GPU_MEMORY_FRACTION, MIN_FREE_GPU_MB,
     MODEL_PATH, NUM_WORKERS, NUM_THREADS, RECORD_DIR, SECOND_ARCHITECTURE,
     SECOND_LEARNING_RATE, SECOND_FEATURE_LEARNING_RATE, SEED, STEM, THRESHOLD, USE_AMP, WEIGHT_DECAY,
     PRETRAIN_PATH, PRETRAIN_SHA256, PRETRAIN_URL,
@@ -26,7 +26,7 @@ from utils import (
     FIRST_FEATURE_LEARNING_RATE, FIRST_HEAD_LEARNING_RATE,
     DENSENET_PRETRAIN_PATH, DENSENET_PRETRAIN_SHA256, DENSENET_PRETRAIN_URL,
 )
-from utils import AsymmetricLoss, CLASS_NUM, ProgressReporter, TrainingLogger, choose_blend_weight, is_lfs_pointer
+from utils import AsymmetricLoss, CLASS_NUM, ProgressReporter, TrainingLogger, choose_blend_weight, is_lfs_pointer, class_balanced_positive_weights
 
 LABEL_NAMES = [
     "Enlarged Cardiomediastinum", "Pneumothorax", "Consolidation",
@@ -329,6 +329,14 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     print("输入张量: [batch, 3, %d, %d] | CPU线程=%d | 数据读取进程=%d" %
           (IMAGE_SIZE, IMAGE_SIZE, NUM_THREADS, NUM_WORKERS))
     if DEVICE.type == "cuda":
+        if MIN_FREE_GPU_MB:
+            free_mb = torch.cuda.mem_get_info(DEVICE)[0] / 1024 ** 2
+            print("启动前空闲 CUDA 显存: %.0f MiB；最低要求: %d MiB" % (free_mb, MIN_FREE_GPU_MB))
+            if free_mb < MIN_FREE_GPU_MB:
+                raise RuntimeError("GPU 空闲显存不足，未启动训练，以免影响其他任务。")
+        if GPU_MEMORY_FRACTION is not None:
+            torch.cuda.set_per_process_memory_fraction(GPU_MEMORY_FRACTION, DEVICE)
+            print("本进程 CUDA 显存分配上限: %.1f%%" % (100 * GPU_MEMORY_FRACTION))
         print("=" * 50)
         print("GPU训练已启用:", torch.cuda.get_device_name(0))
         print("PyTorch版本:", torch.__version__)
@@ -341,8 +349,8 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
         print("PyTorch版本:", torch.__version__)
         print("CUDA是否可用:", torch.cuda.is_available())
 
-    if output_dim != CLASS_NUM or EPOCHS <= 0 or LOSS not in {"bce", "weighted_bce", "asymmetric"}:
-        raise ValueError("要求十类输出、正训练轮数及 bce/weighted_bce/asymmetric 损失。")
+    if output_dim != CLASS_NUM or EPOCHS <= 0 or LOSS not in {"bce", "weighted_bce", "asymmetric", "cb_asymmetric"}:
+        raise ValueError("要求十类输出、正训练轮数及 bce/weighted_bce/asymmetric/cb_asymmetric 损失。")
     if train_dataset.image_size != IMAGE_SIZE or valid_dataset.image_size != IMAGE_SIZE:
         raise ValueError("数据集尺寸与当前实验 IMAGE_SIZE 不一致。")
     if valid_dataset.augment:
@@ -362,8 +370,11 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     first_learning_rate = LEARNING_RATE
     for model in models.values():
         model.to(DEVICE)
-    pos_weight = calculate_pos_weight(train_dataset) if LOSS == "weighted_bce" else None
-    criterion = AsymmetricLoss() if LOSS == "asymmetric" else nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    pos_weight = (calculate_pos_weight(train_dataset) if LOSS == "weighted_bce" else
+                  class_balanced_positive_weights(train_dataset.records) if LOSS == "cb_asymmetric" else None)
+    criterion = (AsymmetricLoss(pos_weight=pos_weight) if LOSS in {"asymmetric", "cb_asymmetric"} else
+                 nn.BCEWithLogitsLoss(pos_weight=pos_weight))
+    criterion.to(DEVICE)
     initial_lrs = {SECOND_ARCHITECTURE: SECOND_LEARNING_RATE,
                    "efficientnet_b0_features": SECOND_FEATURE_LEARNING_RATE}
     if FIRST_INIT == "imagenet":
@@ -410,7 +421,8 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                      (BATCH_SIZE, train_batch_size, len(train_dataset)))
     logger.write("训练 loss 为%s；验证 loss 为普通 BCE。" % LOSS)
     if pos_weight is not None:
-        logger.write("pos_weight: %s" % pos_weight.tolist())
+        logger.write("pos_weight: %s%s" % (pos_weight.tolist(),
+                     " (CVPR 2019 effective number, Study 级计数, beta=0.9995)" if LOSS == "cb_asymmetric" else ""))
     for name in names:
         logger.write("%s 参数量: %d" % (name, sum(p.numel() for p in models[name].parameters())))
     logger.write("指标记录: %s" % history_path)
