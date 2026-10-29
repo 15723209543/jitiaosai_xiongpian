@@ -21,6 +21,10 @@ __pycache__/
 /submission/model/*.backup
 /submission/model/**/*.tmp
 /submission/pretrain_model/*.part
+/submission3/model/*.tmp
+/submission3/model/*.backup
+/submission3/model/**/*.tmp
+/submission3/pretrain_model/*.part
 
 # 本地数据和账号文件不进入公开仓库
 /dataset/

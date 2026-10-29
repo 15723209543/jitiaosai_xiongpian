@@ -1,12 +1,12 @@
 # 2026 胸部 X 光多标签分类竞赛工程
 
-正式代码仅有 `submission/code/train.py`、`predict.py`、`model.py`、`utils.py` 四份 Python 文件，另附 `requirements.txt`。当前模型配置为 DenseNet121 + EfficientNet-B0 双模型；最新提交 `0926f14` 记载官网 **74.02 分**，但成绩与 CSV 哈希仍应以官网记录复核。默认训练使用非对称损失（ASL），可用 `CXR_LOSS=cb_asymmetric` 试验基于 CVPR 2019 类别有效样本数的正类加权。只有新方案验证集 Macro-AUROC 严格提高才替换模型参数；训练不会改写 CSV。
+原方案 `submission/` 的正式代码仅有 `code/train.py`、`predict.py`、`model.py`、`utils.py` 四份 Python 文件，另附 `requirements.txt`。当前模型配置为 DenseNet121 + EfficientNet-B0 双模型；提交 `0926f14` 记载官网 **74.02 分**，但成绩与 CSV 哈希仍应以官网记录复核。默认训练使用非对称损失（ASL），可用 `CXR_LOSS=cb_asymmetric` 试验基于 CVPR 2019 类别有效样本数的正类加权。原方案只有独立验证集 Macro-AUROC 严格提高才替换模型参数；训练不会改写 CSV。
 
 ## 当前做法
 
 - 十类多标签，按同一 `(Subject_id, Study_id)` 的多张胸片平均概率；每个 Study 固定输出类别 1—10 共十行，表头为 `Subject_id,Study_id,Predict_class,Probability`。
 - 默认将官方 ImageNet-1K 权重载入 DenseNet121 特征层，EfficientNet-B0 保留当前最佳参数；已有双模型只作验证基线，只有新组合验证 Macro-AUROC 更高才覆盖。`CXR_FIRST_INIT=resume` 仅在已保存同架构双模型后可用。训练损失默认 ASL，可用 `CXR_LOSS=weighted_bce` 做原方案对照。
-- `valid` 仅用于验证、早停和融合权重选择；`test` 不进入训练或任何参数拟合。推理为固定 FP32、`eval`、无梯度。
+- 原方案的 `valid` 仅用于验证、早停和融合权重选择；`test` 不进入训练或任何参数拟合。推理为固定 FP32、`eval`、无梯度。
 - 预处理统一缩放到 224×224，不裁剪；新 DenseNet121 与 EfficientNet-B0 在网络入口转换到 ImageNet 均值方差。旧 ResNet18 权重仍按原归一化推理。
 
 ## 目录
@@ -24,6 +24,7 @@
 │  ├─ cost.py                         # 规则第 7 条耗时核验
 │  ├─ 模型核验材料与数据申明清单.xlsx  # 当前文件哈希与数据声明
 │  └─ submission.csv                  # 最新提交记录为 74.02 分，官网与哈希仍需复核
+├─ submission3/                       # 同结构实验副本；train＋valid 训练，同集 AUC 仅监测
 └─ 说明文档/                       # 非提交文档、历史记录和实验归档
 ```
 
@@ -55,3 +56,7 @@ python submission/cost.py pictures_100 pictures_5
 预训练来源与哈希见 [预训练权重来源与核验](相关文档/预训练权重来源与核验.md)。不能使用医学预训练、外部医学数据、测试集拟合或测试时训练。模型权重及必要配置解压后须符合 500MB 限额。每次模型或损失改动后，应核对权重、配置、评分 CSV 和核验材料属于同一版本。
 
 历史实验与旧代码可从 Git 历史记录和 [实验归档](实验归档/) 查阅；不进入当前正式提交目录。本项目仅用于竞赛研究，不用于临床诊断。
+
+## submission3 合并数据实验
+
+`submission3/` 是 `submission/` 的完整独立副本，已复制相同模型权重、配置及预测 CSV；预测入口为 `python submission3/code/predict.py`。其训练入口把官方 `train`＋`valid` 合并训练，并在同一合并集上记录 AUC。按《比赛参赛规则》第 3 条，合并后的 `valid` 不能再用于早停、checkpoint 选择或调参；因此轮数和融合权重预先固定，仅保存预定的最后一轮，同集 AUC 只作观察。新目录默认 batch=4、显存上限 45%，且启动前要求至少 5000 MiB 空闲显存。该指标不能与原配置的独立 `valid` AUC 或官网分数直接比较。当前未进行新方案训练，现有模型可预测；详情见 [submission3 合并训练验证方案](相关文档/2026-10-29-submission3-合并训练验证方案.md)。
