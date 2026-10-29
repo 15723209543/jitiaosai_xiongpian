@@ -14,13 +14,15 @@
 ```text
 项目根目录/
 ├─ 比赛参赛规则_胸片题.pdf
+├─ 【赛项规程】2026年第八届全国高校计算机能力挑战赛.pdf
 ├─ cxr_first/                         # 官方数据；Git 忽略，不上传
 ├─ submission/
 │  ├─ code/                           # 四份 Python 文件及 requirements.txt
 │  ├─ model/                          # 当前双模型权重与配置
-│  ├─ pretrain_model/                 # 当前有 DenseNet121 公开权重；最终核验需补齐实际所用材料
+│  ├─ pretrain_model/                 # DenseNet121、EfficientNet-B0 原始公开权重
 │  ├─ licenses/                       # 对应许可证原文
 │  ├─ cost.py                         # 规则第 7 条耗时核验
+│  ├─ 模型核验材料与数据申明清单.xlsx  # 当前文件哈希与数据声明
 │  └─ submission.csv                  # 最新提交记录为 74.02 分，官网与哈希仍需复核
 └─ 说明文档/                       # 非提交文档、历史记录和实验归档
 ```
@@ -29,7 +31,7 @@
 
 使用符合赛事要求的 Python 3.12、PyTorch 2.10.0、torchvision 0.25.0 环境，最好有 CUDA GPU。从项目根目录运行。与其他任务共用显卡时，先检查空闲显存，可用 `CXR_BATCH_SIZE` 降低批量，并用 `CXR_GPU_MEMORY_FRACTION` 限制本进程的分配比例；显存不足时不要启动训练：
 
-路径配置在 `code/utils.py`。数据集须与 `submission/` 同级，目录名为 `cxr_first/`（或 `dataset/`），其中有 `train.csv`、`valid.csv`、`test.csv` 和对应图片目录。若目录另有名称，可设置 `CXR_DATA_ROOT` 为绝对路径或相对于项目根目录的路径。代码不依赖 PyCharm 工作目录，也不向上搜索其他项目数据。
+路径配置在 `submission/code/utils.py`。数据集须与 `submission/` 同级，目录名为 `cxr_first/`（或 `dataset/`），其中有 `train.csv`、`valid.csv`、`test.csv` 和对应图片目录。若目录另有名称，可设置 `CXR_DATA_ROOT` 为绝对路径或相对于项目根目录的路径。代码不依赖 PyCharm 工作目录，也不向上搜索其他项目数据。
 
 ```powershell
 python submission/code/train.py           # 默认试训 DenseNet121 + ASL；不改写提交 CSV
@@ -48,8 +50,8 @@ python submission/cost.py pictures_100 pictures_5
 ## 两种提交物
 
 1. 用于评分的 `submission.csv`：由 `predict.py` 生成，四列、每 Study 十行。
-2. 合规核查材料 ZIP：按规程附录 A，以 `submission/` 的内容作为压缩包根目录。当前仓库缺少核验表和 EfficientNet-B0 原始公开权重，须在制作最终包前补齐并核验。上传前须如实填写指定硬件耗时。
+2. 合规核查材料 ZIP：按规程附录 A，以 `submission/` 的内容作为压缩包根目录。当前目录已补齐核验表和两份原始公开权重；指定硬件耗时仍须实测并如实填写。
 
-预训练来源与哈希见 [说明文档](说明文档/相关文档/预训练权重来源与核验.md)。不能使用医学预训练、外部医学数据、测试集拟合或测试时训练。模型权重及必要配置解压后须符合 500MB 限额。每次模型或损失改动后，应核对权重、配置、评分 CSV 和核验材料属于同一版本。
+预训练来源与哈希见 [预训练权重来源与核验](相关文档/预训练权重来源与核验.md)。不能使用医学预训练、外部医学数据、测试集拟合或测试时训练。模型权重及必要配置解压后须符合 500MB 限额。每次模型或损失改动后，应核对权重、配置、评分 CSV 和核验材料属于同一版本。
 
-历史实验与旧代码可从 Git 历史记录和 [实验归档](说明文档/实验归档/) 查阅；不进入当前正式提交目录。本项目仅用于竞赛研究，不用于临床诊断。
+历史实验与旧代码可从 Git 历史记录和 [实验归档](实验归档/) 查阅；不进入当前正式提交目录。本项目仅用于竞赛研究，不用于临床诊断。
