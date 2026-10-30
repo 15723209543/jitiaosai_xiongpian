@@ -25,6 +25,7 @@
 │  ├─ 模型核验材料与数据申明清单.xlsx  # 当前文件哈希与数据声明
 │  └─ submission.csv                  # 最新提交记录为 74.02 分，官网与哈希仍需复核
 ├─ submission3/                       # 同结构实验副本；train＋valid 训练，同集 AUC 仅监测
+├─ submission4/                       # 从最高分 submission 复制；可选独立抽样或互斥留出
 └─ 说明文档/                       # 非提交文档、历史记录和实验归档
 ```
 
@@ -60,3 +61,7 @@ python submission/cost.py pictures_100 pictures_5
 ## submission3 合并数据实验
 
 `submission3/` 是 `submission/` 的完整独立副本，已复制相同模型权重、配置及预测 CSV；预测入口为 `python submission3/code/predict.py`。其训练入口把官方 `train`＋`valid` 合并训练，并在同一合并集上记录 AUC。按《比赛参赛规则》第 3 条，合并后的 `valid` 不能再用于早停、checkpoint 选择或调参；因此轮数和融合权重预先固定，仅保存预定的最后一轮，同集 AUC 只作观察。新目录默认 batch=4、显存上限 45%，且启动前要求至少 5000 MiB 空闲显存。该指标不能与原配置的独立 `valid` AUC 或官网分数直接比较。当前未进行新方案训练，现有模型可预测；详情见 [submission3 合并训练验证方案](相关文档/2026-10-29-submission3-合并训练验证方案.md)。
+
+## submission4 抽样方案
+
+`submission4/` 从当前最高分的 `submission/` 复制。`submission4/code/utils.py` 中的 `80` 可直接修改，也可设置 `CXR_SAMPLE_PERCENT`；`CXR_SAMPLE_MODE=independent` 分别抽取训练和评估 Study（允许重叠），`holdout` 则按设定比例训练、其余互斥留出。两种模式的评估 AUC 只供观察，固定轮次末尾保存；详见 [submission4 抽样训练方案](相关文档/2026-10-30-submission4-抽样训练方案.md)。
