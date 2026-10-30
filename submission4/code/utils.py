@@ -65,7 +65,7 @@ EPOCHS = int(os.environ.get("CXR_EPOCHS", "10"))
 # 直接修改这里的 80（百分数），或在启动前设置 CXR_SAMPLE_PERCENT。
 SAMPLE_PERCENT = float(os.environ.get("CXR_SAMPLE_PERCENT", "80"))
 SAMPLE_FRACTION = SAMPLE_PERCENT / 100.0
-SAMPLE_MODE = os.environ.get("CXR_SAMPLE_MODE", "independent").lower()
+SAMPLE_MODE = os.environ.get("CXR_SAMPLE_MODE", "holdout").lower()
 _sample_seed = os.environ.get("CXR_SAMPLE_SEED")
 SAMPLE_SEED = int(_sample_seed) if _sample_seed else secrets.randbits(63)
 LEARNING_RATE = 3e-5
