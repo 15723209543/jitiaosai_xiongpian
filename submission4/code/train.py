@@ -251,14 +251,32 @@ def create_second_optimizer(model, feature_lr=SECOND_FEATURE_LEARNING_RATE,
     ], weight_decay=weight_decay)
 
 
-def batch_size_without_singleton(image_count, preferred_batch_size):
-    """来源：本项目自行编写；不丢训练图片，同时避免 BatchNorm 收到单张末批。"""
-    if image_count < 2 or preferred_batch_size < 2:
-        raise ValueError("至少需要两张训练图片且批量至少为2。")
-    for batch_size in range(min(image_count, preferred_batch_size), 1, -1):
-        if image_count % batch_size != 1:
-            return batch_size
-    raise ValueError("无法把训练集划分为没有单张末批的批次。")
+class NoSingletonBatchSampler:
+    """来源：本项目自行编写；随机遍历全部图片，拆开单张末批以兼容 BatchNorm。"""
+
+    def __init__(self, image_count, batch_size, seed):
+        if image_count < 2 or batch_size < 2:
+            raise ValueError("至少需要两张训练图片且批量至少为2。")
+        self.image_count = image_count
+        self.batch_size = min(image_count, batch_size)
+        if self.batch_size == 2 and image_count % 2:
+            raise ValueError("奇数张训练图片无法用最大 batch=2 避免单张末批；请把 batch 设为至少3。")
+        self.generator = torch.Generator().manual_seed(seed)
+
+    def __iter__(self):
+        indices = torch.randperm(self.image_count, generator=self.generator).tolist()
+        regular_end = self.image_count
+        if self.image_count % self.batch_size == 1:
+            regular_end -= self.batch_size + 1
+        for start in range(0, regular_end, self.batch_size):
+            yield indices[start:start + self.batch_size]
+        if regular_end != self.image_count:
+            tail = indices[regular_end:]
+            yield tail[:-2]
+            yield tail[-2:]
+
+    def __len__(self):
+        return (self.image_count + self.batch_size - 1) // self.batch_size
 
 
 def read_existing_dual_score(model_path, config_path, image_size):
@@ -331,6 +349,12 @@ def prepare_dual_models(model_path=MODEL_PATH, config_path=CONFIG_PATH):
 def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     """两个模型在抽样 Study 上训练，并在另一次抽样的无增强视图上评估。"""
     torch.set_num_threads(NUM_THREADS)
+    sample_info = train_dataset.sample_info
+    print("本次训练划分: 模式=%s, 比例=%.1f%%, 种子=%d | Study 全集=%d, 训练=%d, 评估=%d, 重叠=%d | 图片 训练=%d, 评估=%d" %
+          (sample_info["mode"], 100 * sample_info["fraction"], sample_info["seed"],
+           sample_info["all_studies"], sample_info["train_studies"],
+           sample_info["eval_studies"], sample_info["overlap_studies"],
+           len(train_dataset), len(valid_dataset)))
     print("数据目录:", DATA_ROOT)
     print("输入张量: [batch, 3, %d, %d] | CPU线程=%d | 数据读取进程=%d" %
           (IMAGE_SIZE, IMAGE_SIZE, NUM_THREADS, NUM_WORKERS))
@@ -367,10 +391,10 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     if DEVICE.type == "cuda":
         torch.cuda.manual_seed_all(SEED)
 
-    train_batch_size = batch_size_without_singleton(len(train_dataset), BATCH_SIZE)
+    batch_sampler = NoSingletonBatchSampler(len(train_dataset), BATCH_SIZE, SEED)
+    train_batch_size = batch_sampler.batch_size
     dataloader = DataLoader(
-        train_dataset, batch_size=train_batch_size, shuffle=True,
-        generator=torch.Generator().manual_seed(SEED), num_workers=NUM_WORKERS,
+        train_dataset, batch_sampler=batch_sampler, num_workers=NUM_WORKERS,
         persistent_workers=NUM_WORKERS > 0, pin_memory=DEVICE.type == "cuda",
     )
     names = (ARCHITECTURE, SECOND_ARCHITECTURE)
@@ -402,7 +426,6 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
     history_path = logger.path.with_suffix(".csv")
     logger.write("实验: %s | 输入=%d, device=%s, 抽样训练图片=%d, 抽样评估图片=%d" %
                  (EXPERIMENT_NAME, IMAGE_SIZE, DEVICE, len(train_dataset), len(valid_dataset)))
-    sample_info = train_dataset.sample_info
     logger.write("Study抽样: 模式=%s, 比例=%.3f, 种子=%d, 全集=%d, 训练=%d, 评估=%d, 重叠=%d" %
                  (sample_info["mode"], sample_info["fraction"], sample_info["seed"],
                   sample_info["all_studies"], sample_info["train_studies"],
@@ -427,8 +450,11 @@ def train(train_dataset, valid_dataset, output_dim=CLASS_NUM):
                  (initial_lrs, train_batch_size, DROPOUT, LOSS,
                   train_dataset.augment, amp_enabled))
     if train_batch_size != BATCH_SIZE:
-        logger.write("训练批量由 %d 调整为 %d，仅避免单张末批；全部 %d 张图片仍会参与训练。" %
+        logger.write("训练批量由 %d 调整为 %d；全部 %d 张图片仍会参与训练。" %
                      (BATCH_SIZE, train_batch_size, len(train_dataset)))
+    if len(train_dataset) % train_batch_size == 1:
+        logger.write("最后 %d 张训练图片分为 %d 张和 2 张，避免单张末批；不丢图片。" %
+                     (train_batch_size + 1, train_batch_size - 1))
     logger.write("训练 loss 为%s；抽样评估 loss 为普通 BCE。" % LOSS)
     if pos_weight is not None:
         logger.write("pos_weight: %s%s" % (pos_weight.tolist(),
