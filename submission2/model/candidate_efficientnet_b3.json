@@ -1,0 +1,44 @@
+{
+  "architecture": "efficientnet_b3",
+  "image_size": 300,
+  "dropout": 0.2,
+  "threshold": 0.5,
+  "category_ids": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "label_names": [
+    "Enlarged Cardiomediastinum",
+    "Pneumothorax",
+    "Consolidation",
+    "Pneumonia",
+    "Edema",
+    "Cardiomegaly",
+    "Atelectasis",
+    "Lung Opacity",
+    "Pleural Effusion",
+    "No Finding"
+  ],
+  "submission_columns": [
+    "Subject_id",
+    "Study_id",
+    "Predict_class",
+    "Probability"
+  ],
+  "checkpoint_file": "candidate_efficientnet_b3.pth",
+  "best_macro_auc": 0.7705445527168931,
+  "baseline_macro_auc": 0.7837364150221484,
+  "selection_metric": "independent_valid_study_macro_auc",
+  "pretrain_url": "https://download.pytorch.org/models/efficientnet_b3_rwightman-b3899882.pth",
+  "pretrain_sha256": "b3899882250c22946d0229d266049fcd133c169233530b36b9ffa7983988362f",
+  "best_epoch": 3,
+  "seed": 0
+}

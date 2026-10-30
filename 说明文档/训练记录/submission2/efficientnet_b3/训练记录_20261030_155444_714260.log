@@ -1,0 +1,113 @@
+efficientnet_b3 独立划分: train=30344 张, valid=1422 张；输入=300；batch=4；epochs=3；显存上限=45%
+原 submission 独立 valid Study macro AUC=0.78373642；单分支只作候选，最终按三模型融合 AUC 决定更新。
+efficientnet_b3 训练 epoch 1/3 开始，进度: 0/30344
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 0/30344, time: 20.00s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 592/30344, loss=0.13426, time: 40.02s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 1396/30344, loss=0.13261, time: 60.03s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 2208/30344, loss=0.13328, time: 80.05s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 3012/30344, loss=0.13361, time: 100.05s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 3816/30344, loss=0.13289, time: 120.06s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 4636/30344, loss=0.13337, time: 140.08s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 5460/30344, loss=0.13271, time: 160.09s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 6272/30344, loss=0.13307, time: 180.09s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 7088/30344, loss=0.13298, time: 200.11s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 7904/30344, loss=0.13329, time: 220.12s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 8716/30344, loss=0.13280, time: 240.14s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 9512/30344, loss=0.13310, time: 260.14s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 10324/30344, loss=0.13280, time: 280.14s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 11132/30344, loss=0.13263, time: 300.16s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 12180/30344, loss=0.13229, time: 320.17s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 13464/30344, loss=0.13194, time: 340.17s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 14752/30344, loss=0.13185, time: 360.19s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 16032/30344, loss=0.13146, time: 380.20s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 17332/30344, loss=0.13141, time: 400.22s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 18620/30344, loss=0.13091, time: 420.22s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 19864/30344, loss=0.13069, time: 440.23s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 21052/30344, loss=0.13056, time: 460.23s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 22032/30344, loss=0.13039, time: 480.23s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 23288/30344, loss=0.13014, time: 500.23s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 24556/30344, loss=0.12977, time: 520.25s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 25840/30344, loss=0.12970, time: 540.25s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 27064/30344, loss=0.12981, time: 560.27s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 28268/30344, loss=0.12962, time: 580.28s
+efficientnet_b3 训练 epoch 1/3 进行中，进度: 29556/30344, loss=0.12948, time: 600.28s
+epoch 1/3 | train loss=0.129407 | valid Study macro AUC=0.74714514 | 631.6s
+独立 valid 分支 AUC 提升，已保存 efficientnet_b3 候选，尚未替换提交模型。
+efficientnet_b3 训练 epoch 2/3 开始，进度: 0/30344
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 1284/30344, loss=0.12410, time: 20.02s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 2580/30344, loss=0.12320, time: 40.02s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 3872/30344, loss=0.12231, time: 60.03s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 5128/30344, loss=0.12323, time: 80.03s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 6312/30344, loss=0.12304, time: 100.05s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 7536/30344, loss=0.12299, time: 120.05s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 8340/30344, loss=0.12290, time: 140.06s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 9084/30344, loss=0.12293, time: 160.06s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 9848/30344, loss=0.12246, time: 180.08s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 10596/30344, loss=0.12217, time: 200.09s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 11332/30344, loss=0.12182, time: 220.11s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 12064/30344, loss=0.12177, time: 240.11s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 12800/30344, loss=0.12188, time: 260.12s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 13648/30344, loss=0.12216, time: 280.12s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 14824/30344, loss=0.12219, time: 300.12s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 15744/30344, loss=0.12208, time: 320.12s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 16484/30344, loss=0.12220, time: 340.14s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 17228/30344, loss=0.12217, time: 360.16s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 17964/30344, loss=0.12211, time: 380.17s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 18456/30344, loss=0.12202, time: 400.17s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 19216/30344, loss=0.12211, time: 420.17s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 19988/30344, loss=0.12180, time: 440.19s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 20736/30344, loss=0.12181, time: 460.19s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 21228/30344, loss=0.12173, time: 480.20s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 21852/30344, loss=0.12179, time: 500.22s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 22604/30344, loss=0.12174, time: 520.22s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 23356/30344, loss=0.12183, time: 540.22s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 24120/30344, loss=0.12178, time: 560.23s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 24884/30344, loss=0.12173, time: 580.25s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 25644/30344, loss=0.12164, time: 600.27s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 26408/30344, loss=0.12165, time: 620.28s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 27172/30344, loss=0.12165, time: 640.28s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 27932/30344, loss=0.12181, time: 660.28s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 28700/30344, loss=0.12168, time: 680.30s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 29444/30344, loss=0.12165, time: 700.31s
+efficientnet_b3 训练 epoch 2/3 进行中，进度: 30212/30344, loss=0.12180, time: 720.33s
+epoch 2/3 | train loss=0.121827 | valid Study macro AUC=0.76705003 | 752.3s
+独立 valid 分支 AUC 提升，已保存 efficientnet_b3 候选，尚未替换提交模型。
+efficientnet_b3 训练 epoch 3/3 开始，进度: 0/30344
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 760/30344, loss=0.12081, time: 20.00s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 1524/30344, loss=0.12274, time: 40.00s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 2284/30344, loss=0.12110, time: 60.00s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 3036/30344, loss=0.12059, time: 80.00s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 3708/30344, loss=0.11976, time: 100.02s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 4500/30344, loss=0.11947, time: 120.02s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 5264/30344, loss=0.11855, time: 140.03s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 5776/30344, loss=0.11865, time: 160.05s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 6360/30344, loss=0.11751, time: 180.05s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 7088/30344, loss=0.11750, time: 200.06s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 7844/30344, loss=0.11759, time: 220.08s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 8444/30344, loss=0.11763, time: 240.08s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 9240/30344, loss=0.11770, time: 260.08s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 9956/30344, loss=0.11813, time: 280.09s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 10712/30344, loss=0.11806, time: 300.11s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 11460/30344, loss=0.11806, time: 320.11s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 11856/30344, loss=0.11789, time: 340.11s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 12600/30344, loss=0.11769, time: 360.12s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 13384/30344, loss=0.11766, time: 380.14s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 14204/30344, loss=0.11750, time: 400.14s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 15528/30344, loss=0.11746, time: 420.14s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 16448/30344, loss=0.11785, time: 440.16s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 17196/30344, loss=0.11778, time: 460.16s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 17944/30344, loss=0.11782, time: 480.17s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 18600/30344, loss=0.11758, time: 500.17s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 19292/30344, loss=0.11776, time: 520.19s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 20016/30344, loss=0.11775, time: 540.19s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 20800/30344, loss=0.11777, time: 560.19s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 21800/30344, loss=0.11773, time: 580.20s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 23092/30344, loss=0.11791, time: 600.22s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 24480/30344, loss=0.11790, time: 620.22s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 25888/30344, loss=0.11807, time: 640.22s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 27292/30344, loss=0.11809, time: 660.23s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 28676/30344, loss=0.11801, time: 680.25s
+efficientnet_b3 训练 epoch 3/3 进行中，进度: 30052/30344, loss=0.11809, time: 700.27s
+epoch 3/3 | train loss=0.118154 | valid Study macro AUC=0.77054455 | 722.6s
+独立 valid 分支 AUC 提升，已保存 efficientnet_b3 候选，尚未替换提交模型。
+训练完成；efficientnet_b3 最佳独立 valid AUC=0.77054455；原基线=0.78373642。

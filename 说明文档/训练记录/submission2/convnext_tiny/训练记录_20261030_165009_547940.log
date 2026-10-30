@@ -1,0 +1,89 @@
+convnext_tiny 独立划分: train=30344 张, valid=1422 张；输入=384；batch=2；epochs=2；显存上限=45%
+原 submission 独立 valid Study macro AUC=0.78373642；单分支只作候选，最终按三模型融合 AUC 决定更新。
+convnext_tiny 训练 epoch 1/2 开始，进度: 0/30344
+convnext_tiny 训练 epoch 1/2 进行中，进度: 32/30344, loss=0.16281, time: 20.02s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 540/30344, loss=0.15057, time: 40.03s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 1052/30344, loss=0.14265, time: 60.03s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 1564/30344, loss=0.13870, time: 80.03s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 2394/30344, loss=0.13593, time: 100.03s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 3222/30344, loss=0.13372, time: 120.05s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 3716/30344, loss=0.13302, time: 140.05s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 4232/30344, loss=0.13274, time: 160.06s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 4750/30344, loss=0.13250, time: 180.06s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 5266/30344, loss=0.13163, time: 200.08s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 5780/30344, loss=0.13160, time: 220.08s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 6294/30344, loss=0.13126, time: 240.08s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 6810/30344, loss=0.13079, time: 260.08s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 7562/30344, loss=0.13094, time: 280.09s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 8514/30344, loss=0.13003, time: 300.09s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 9050/30344, loss=0.12986, time: 320.11s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 9588/30344, loss=0.12959, time: 340.11s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 10126/30344, loss=0.12935, time: 360.12s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 10660/30344, loss=0.12868, time: 380.12s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 11188/30344, loss=0.12870, time: 400.14s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 11714/30344, loss=0.12816, time: 420.14s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 12248/30344, loss=0.12807, time: 440.16s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 12784/30344, loss=0.12767, time: 460.17s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 13314/30344, loss=0.12744, time: 480.17s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 13848/30344, loss=0.12730, time: 500.19s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 14382/30344, loss=0.12715, time: 520.20s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 14918/30344, loss=0.12697, time: 540.22s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 15454/30344, loss=0.12685, time: 560.22s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 15986/30344, loss=0.12665, time: 580.23s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 16520/30344, loss=0.12674, time: 600.25s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 17056/30344, loss=0.12672, time: 620.25s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 17594/30344, loss=0.12644, time: 640.27s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 18126/30344, loss=0.12618, time: 660.27s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 18660/30344, loss=0.12597, time: 680.28s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 19190/30344, loss=0.12568, time: 700.30s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 19720/30344, loss=0.12551, time: 720.30s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 20252/30344, loss=0.12555, time: 740.31s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 20788/30344, loss=0.12540, time: 760.31s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 21326/30344, loss=0.12529, time: 780.33s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 21862/30344, loss=0.12516, time: 800.34s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 22394/30344, loss=0.12483, time: 820.34s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 22924/30344, loss=0.12481, time: 840.36s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 23462/30344, loss=0.12471, time: 860.36s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 24408/30344, loss=0.12436, time: 880.38s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 25152/30344, loss=0.12435, time: 900.39s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 25668/30344, loss=0.12429, time: 920.41s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 26184/30344, loss=0.12418, time: 940.42s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 26700/30344, loss=0.12417, time: 960.42s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 27216/30344, loss=0.12422, time: 980.44s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 27730/30344, loss=0.12415, time: 1000.44s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 28246/30344, loss=0.12404, time: 1020.45s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 28760/30344, loss=0.12397, time: 1040.45s
+convnext_tiny 训练 epoch 1/2 进行中，进度: 29696/30344, loss=0.12386, time: 1060.45s
+epoch 1/2 | train loss=0.123789 | valid Study macro AUC=0.77715859 | 1094.3s
+独立 valid 分支 AUC 提升，已保存 convnext_tiny 候选，尚未替换提交模型。
+convnext_tiny 训练 epoch 2/2 开始，进度: 0/30344
+convnext_tiny 训练 epoch 2/2 进行中，进度: 1094/30344, loss=0.11627, time: 20.02s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 2180/30344, loss=0.11669, time: 40.02s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 3266/30344, loss=0.11537, time: 60.03s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 4368/30344, loss=0.11522, time: 80.03s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 5466/30344, loss=0.11564, time: 100.05s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 6576/30344, loss=0.11561, time: 120.05s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 7680/30344, loss=0.11560, time: 140.06s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 8780/30344, loss=0.11578, time: 160.06s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 9878/30344, loss=0.11517, time: 180.08s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 10986/30344, loss=0.11477, time: 200.09s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 12092/30344, loss=0.11467, time: 220.09s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 13182/30344, loss=0.11485, time: 240.09s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 14272/30344, loss=0.11524, time: 260.11s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 15376/30344, loss=0.11516, time: 280.11s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 16484/30344, loss=0.11528, time: 300.11s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 17586/30344, loss=0.11519, time: 320.12s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 18682/30344, loss=0.11501, time: 340.14s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 19782/30344, loss=0.11487, time: 360.14s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 20886/30344, loss=0.11477, time: 380.16s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 21992/30344, loss=0.11469, time: 400.16s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 23102/30344, loss=0.11468, time: 420.17s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 24212/30344, loss=0.11480, time: 440.17s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 25320/30344, loss=0.11465, time: 460.19s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 26426/30344, loss=0.11476, time: 480.19s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 27518/30344, loss=0.11486, time: 500.20s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 28610/30344, loss=0.11479, time: 520.22s
+convnext_tiny 训练 epoch 2/2 进行中，进度: 29712/30344, loss=0.11498, time: 540.23s
+epoch 2/2 | train loss=0.114982 | valid Study macro AUC=0.79445027 | 572.7s
+独立 valid 分支 AUC 提升，已保存 convnext_tiny 候选，尚未替换提交模型。
+训练完成；convnext_tiny 最佳独立 valid AUC=0.79445027；原基线=0.78373642。
