@@ -34,6 +34,7 @@ LABEL_NAMES = [
     "Pleural Effusion", "No Finding",
 ]
 CATEGORY_IDS = list(range(1, CLASS_NUM + 1))
+CANDIDATE_CONFIG_DIR = SUBMISSION_DIR.parent / '项目文档' / '训练记录' / 'submission2' / '候选配置'
 
 DEVICE = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
@@ -714,7 +715,8 @@ def train_component():
     best_auc = float('-inf')
     logger.write('原 submission 独立 valid Study macro AUC=%.8f；单分支只作候选，最终按三模型融合 AUC 决定更新。' % baseline_auc)
     model_path = SUBMISSION_DIR / 'model' / ('candidate_%s.pth' % architecture)
-    config_path = SUBMISSION_DIR / 'model' / ('candidate_%s.json' % architecture)
+    CANDIDATE_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    config_path = CANDIDATE_CONFIG_DIR / ('candidate_%s.json' % architecture)
     for epoch in range(1, epochs + 1):
         started = time.time()
         model.train()
@@ -780,7 +782,7 @@ def finalize_three_model_ensemble():
     device = DEVICE
     for name in names:
         model_path = SUBMISSION_DIR / 'model' / ('candidate_%s.pth' % name)
-        config_path = SUBMISSION_DIR / 'model' / ('candidate_%s.json' % name)
+        config_path = CANDIDATE_CONFIG_DIR / ('candidate_%s.json' % name)
         if not model_path.is_file() or not config_path.is_file():
             raise FileNotFoundError('缺少三模型分支候选: %s' % name)
         config = json.loads(config_path.read_text(encoding='utf-8'))
