@@ -27,6 +27,10 @@ Torchvision 模型说明：<https://docs.pytorch.org/vision/main/models/generate
 
 三个分支均使用原始 `train` 训练，在完全独立的 `valid` 上按 Study 级 macro AUC 保存各自最佳候选：EfficientNet-B3 三轮后 `0.77054455`，ConvNeXt-Tiny-384 两轮后 `0.79445027`，DenseNet121-384 两轮后 `0.75857945`。重新载入各候选并在同一 `valid` 上复算后，从预定的 0.1 步长正权重网格选出 B3 `0.2`、ConvNeXt `0.7`、DenseNet `0.1`，三模型融合 AUC 为 **`0.79523418`**，严格高于原独立验证 AUC `0.78373642`。因此启用三模型预测并重新生成 `submission2/submission.csv`。
 
-新 CSV 涵盖 2,218 张测试图片、1,414 个 Study、14,140 行，四列格式及每 Study 十类概率均已核验。CSV SHA-256 为 `5ce23c373e465b1875b58c8cc94779e4b91dcb179e18d6750d82aa64f81de00f`。三份候选权重 SHA-256：B3 `b753155079c738e37dd8229750982984e34cad37e6e6814781643f3ab2ce7011`，ConvNeXt `45821e409b7e5c1f82eaaafec3c5bbe66a28debcd1a87e0eca1cbf0d2badd7e3`，DenseNet `fd985e7ad3f0a3fad6d1e7ba770bc29cbfbb9e2cb29a6a5a6bb5c91a9bdb5604`。模型申明表已更新为三模型版本，包内模型和原始权重合计 445,655,568 字节，低于 500 MB。官网成绩尚未提交验证，不能把本地 AUC 当作官网分数。
+新 CSV 涵盖 2,218 张测试图片、1,414 个 Study、14,140 行，四列格式及每 Study 十类概率均已核验。CSV SHA-256 为 `5ce23c373e465b1875b58c8cc94779e4b91dcb179e18d6750d82aa64f81de00f`。三份候选权重 SHA-256：B3 `b753155079c738e37dd8229750982984e34cad37e6e6814781643f3ab2ce7011`，ConvNeXt `45821e409b7e5c1f82eaaafec3c5bbe66a28debcd1a87e0eca1cbf0d2badd7e3`，DenseNet `fd985e7ad3f0a3fad6d1e7ba770bc29cbfbb9e2cb29a6a5a6bb5c91a9bdb5604`。模型申明表已更新为三模型版本，包内模型和原始权重合计 445,655,568 字节，低于 500 MB。本地 AUC 与官网分数口径不同。
 
 原定 20:00 前交付未达成；三模型 CSV 于约 20:54 完成。本次训练与预测没有读取测试标签，也没有用 `test` 调整权重。
+
+## 官网提交反馈
+
+用户于 2026-10-30 反馈：`submission2` 三模型 CSV 已完成官网提交，成绩 **75.51**，版本标为 **V1.15.1**。这比原 `submission` 的 74.02 高 1.49 分。目前未收到官网截图或提交 ID，故此处按用户报告记录；对应本地 CSV 的 SHA-256 仍为 `5ce23c373e465b1875b58c8cc94779e4b91dcb179e18d6750d82aa64f81de00f`。
