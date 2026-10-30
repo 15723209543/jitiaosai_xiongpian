@@ -684,7 +684,7 @@ def train_component():
                                           image_size, augment=AUGMENT)
     if len(training) % batch_size == 1:
         raise ValueError('训练图片会产生单张末批，请将 CXR_B3_BATCH_SIZE 改为整除训练图片数的值。')
-    record_dir = DATA_ROOT.parent / '说明文档' / '训练记录' / 'submission2' / architecture
+    record_dir = DATA_ROOT.parent / '项目文档' / '训练记录' / 'submission2' / architecture
     logger = TrainingLogger(record_dir)
     logger.write('%s 独立划分: train=%d 张, valid=%d 张；输入=%d；batch=%d；epochs=%d；显存上限=%.0f%%' %
                  (architecture, len(training), len(validation), image_size, batch_size, epochs, 100 * memory_fraction))
@@ -710,9 +710,7 @@ def train_component():
     loader = DataLoader(training, batch_size=batch_size, shuffle=True, num_workers=NUM_WORKERS,
                         persistent_workers=NUM_WORKERS > 0, pin_memory=True,
                         generator=torch.Generator().manual_seed(SEED))
-    baseline_path = SUBMISSION_DIR / 'model' / 'dual_config.json'
-    with baseline_path.open('r', encoding='utf-8') as file:
-        baseline_auc = float(json.load(file)['best_macro_auc'])
+    baseline_auc = 0.7837364150221484
     best_auc = float('-inf')
     logger.write('原 submission 独立 valid Study macro AUC=%.8f；单分支只作候选，最终按三模型融合 AUC 决定更新。' % baseline_auc)
     model_path = SUBMISSION_DIR / 'model' / ('candidate_%s.pth' % architecture)
@@ -773,8 +771,8 @@ def finalize_three_model_ensemble():
 
     names = ('efficientnet_b3', 'convnext_tiny', 'densenet121')
     sizes = {'efficientnet_b3': 300, 'convnext_tiny': 384, 'densenet121': 384}
-    baseline_config = json.loads((SUBMISSION_DIR / 'model' / 'dual_config.json').read_text(encoding='utf-8'))
-    baseline_auc = float(baseline_config['best_macro_auc'])
+    # 原 submission 独立 valid Study macro AUC；另有完整配置保留在 ../submission/model/。
+    baseline_auc = 0.7837364150221484
     records = load_records(DATA_ROOT / 'valid.csv', DATA_ROOT / 'valid', labeled=True)
     reference = None
     probabilities = []

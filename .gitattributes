@@ -1,8 +1,4 @@
 submission/model/*.pth filter=lfs diff=lfs merge=lfs -text
 submission/pretrain_model/*.pth filter=lfs diff=lfs merge=lfs -text
-submission3/model/*.pth filter=lfs diff=lfs merge=lfs -text
-submission3/pretrain_model/*.pth filter=lfs diff=lfs merge=lfs -text
-submission4/model/*.pth filter=lfs diff=lfs merge=lfs -text
-submission4/pretrain_model/*.pth filter=lfs diff=lfs merge=lfs -text
 submission2/model/*.pth filter=lfs diff=lfs merge=lfs -text
 submission2/pretrain_model/*.pth filter=lfs diff=lfs merge=lfs -text
