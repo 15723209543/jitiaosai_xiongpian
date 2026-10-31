@@ -46,3 +46,6 @@ __pycache__/
 /项目文档/训练记录/submission3/*_trial.csv
 /项目文档/训练记录/submission3/*_stdout.log
 /项目文档/训练记录/submission3/*_stderr.log
+
+/submission4/model/*.tmp
+/submission4/model/*.pth.tmp

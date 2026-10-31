@@ -1,0 +1,8 @@
+{
+  "architecture": "convnext_tiny_study_queries",
+  "status": "untrained",
+  "image_size": 320,
+  "study_pool": "mean_logits",
+  "selection_metric": "independent_valid_study_macro_auc",
+  "best_macro_auc": null
+}
