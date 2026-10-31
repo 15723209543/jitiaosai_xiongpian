@@ -1,0 +1,36 @@
+Swin-T local + frozen ConvNeXt global: train=30344 images; valid=1422 images; epochs=1; batch=2; alpha=0.3; GPU cap=40%
+Learning rates: Swin last stage=1e-06; local head=0.0001
+Initialization=official ImageNet Swin-T; prior best AUC=-inf
+epoch 1/1: 1000/30344 images; loss=0.10417
+epoch 1/1: 2000/30344 images; loss=0.10251
+epoch 1/1: 3000/30344 images; loss=0.10302
+epoch 1/1: 4000/30344 images; loss=0.10249
+epoch 1/1: 5000/30344 images; loss=0.10251
+epoch 1/1: 6000/30344 images; loss=0.10272
+epoch 1/1: 7000/30344 images; loss=0.10285
+epoch 1/1: 8000/30344 images; loss=0.10312
+epoch 1/1: 9000/30344 images; loss=0.10265
+epoch 1/1: 10000/30344 images; loss=0.10271
+epoch 1/1: 11000/30344 images; loss=0.10232
+epoch 1/1: 12000/30344 images; loss=0.10210
+epoch 1/1: 13000/30344 images; loss=0.10188
+epoch 1/1: 14000/30344 images; loss=0.10184
+epoch 1/1: 15000/30344 images; loss=0.10186
+epoch 1/1: 16000/30344 images; loss=0.10178
+epoch 1/1: 17000/30344 images; loss=0.10202
+epoch 1/1: 18000/30344 images; loss=0.10175
+epoch 1/1: 19000/30344 images; loss=0.10146
+epoch 1/1: 20000/30344 images; loss=0.10148
+epoch 1/1: 21000/30344 images; loss=0.10147
+epoch 1/1: 22000/30344 images; loss=0.10134
+epoch 1/1: 23000/30344 images; loss=0.10114
+epoch 1/1: 24000/30344 images; loss=0.10105
+epoch 1/1: 25000/30344 images; loss=0.10101
+epoch 1/1: 26000/30344 images; loss=0.10091
+epoch 1/1: 27000/30344 images; loss=0.10107
+epoch 1/1: 28000/30344 images; loss=0.10114
+epoch 1/1: 29000/30344 images; loss=0.10106
+epoch 1/1: 30000/30344 images; loss=0.10103
+epoch 1/1: train loss=0.101026; independent valid Study macro AUC=0.79688182; seconds=575
+Saved new local-global candidate outside the official submission package.
+Finished; best local-global Study macro AUC=0.79688182.

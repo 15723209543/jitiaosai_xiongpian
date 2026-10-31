@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import re
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -665,6 +666,9 @@ def train_component():
     image_size, default_batch, weights, weight_file, expected_hash = recipes[architecture]
     batch_size = int(os.environ.get('CXR_COMPONENT_BATCH_SIZE', str(default_batch)))
     epochs = int(os.environ.get('CXR_COMPONENT_EPOCHS', '3'))
+    init_mode = os.environ.get('CXR_COMPONENT_INIT', 'resume').lower()
+    if init_mode not in {'resume', 'imagenet'}:
+        raise ValueError('CXR_COMPONENT_INIT 必须为 resume 或 imagenet。')
     min_free_mb = int(os.environ.get('CXR_MIN_FREE_GPU_MB', '5000'))
     memory_fraction = float(os.environ.get('CXR_GPU_MEMORY_FRACTION', '0.55'))
     if batch_size < 2 or epochs < 1 or not 0 < memory_fraction <= 1:
@@ -693,7 +697,29 @@ def train_component():
     if not source_path.is_file() or hashlib.sha256(source_path.read_bytes()).hexdigest() != expected_hash:
         raise ValueError('%s 官方权重缺失或 SHA-256 不匹配。' % architecture)
     model = ImageModel(CLASS_NUM, DROPOUT, architecture).to(DEVICE)
-    if architecture == 'densenet121':
+    original_model_path = SUBMISSION_DIR / 'model' / ('candidate_%s.pth' % architecture)
+    original_config_path = CANDIDATE_CONFIG_DIR / ('candidate_%s.json' % architecture)
+    trial_dir = SUBMISSION_DIR.parent / '项目文档' / '训练记录' / 'submission2' / '续训候选'
+    trial_dir.mkdir(parents=True, exist_ok=True)
+    model_path = trial_dir / original_model_path.name
+    config_path = trial_dir / original_config_path.name
+    best_auc = float('-inf')
+    previous_epoch = 0
+    if init_mode == 'resume':
+        source_model_path, source_config_path = original_model_path, original_config_path
+        if model_path.is_file() and config_path.is_file():
+            source_model_path, source_config_path = model_path, config_path
+        if not source_model_path.is_file() or not source_config_path.is_file():
+            raise FileNotFoundError('续训需要已有的分支权重与配置。')
+        prior = json.loads(source_config_path.read_text(encoding='utf-8'))
+        checkpoint = torch.load(source_model_path, map_location='cpu', weights_only=True)
+        if checkpoint.get('architecture') != architecture or prior.get('architecture') != architecture:
+            raise ValueError('续训分支架构与候选权重不一致。')
+        model.load_state_dict(checkpoint['state_dict'], strict=True)
+        best_auc = float(prior['best_macro_auc'])
+        previous_epoch = int(prior.get('best_epoch', 0))
+        logger.write('从 %s 续训；此前最佳独立 valid AUC=%.8f。' % (source_model_path, best_auc))
+    elif architecture == 'densenet121':
         load_public_densenet(model, path=source_path, expected_sha256=expected_hash,
                              output=logger.write)
     else:
@@ -703,8 +729,8 @@ def train_component():
         if not missing or any(not key.startswith('classifier.') for key in missing) or unexpected:
             raise ValueError('%s 公开预训练权重与分类头不匹配。' % architecture)
     optimizer = optim.AdamW([
-        {'params': model.backbone.features.parameters(), 'lr': 1e-5},
-        {'params': model.backbone.classifier.parameters(), 'lr': 3e-4},
+        {'params': model.backbone.features.parameters(), 'lr': float(os.environ.get('CXR_BACKBONE_LR', '1e-6' if init_mode == 'resume' else '1e-5'))},
+        {'params': model.backbone.classifier.parameters(), 'lr': float(os.environ.get('CXR_HEAD_LR', '3e-5' if init_mode == 'resume' else '3e-4'))},
     ], weight_decay=1e-4)
     criterion = AsymmetricLoss()
     scaler = torch.amp.GradScaler('cuda', enabled=USE_AMP)
@@ -712,11 +738,7 @@ def train_component():
                         persistent_workers=NUM_WORKERS > 0, pin_memory=True,
                         generator=torch.Generator().manual_seed(SEED))
     baseline_auc = 0.7837364150221484
-    best_auc = float('-inf')
     logger.write('原 submission 独立 valid Study macro AUC=%.8f；单分支只作候选，最终按三模型融合 AUC 决定更新。' % baseline_auc)
-    model_path = SUBMISSION_DIR / 'model' / ('candidate_%s.pth' % architecture)
-    CANDIDATE_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    config_path = CANDIDATE_CONFIG_DIR / ('candidate_%s.json' % architecture)
     for epoch in range(1, epochs + 1):
         started = time.time()
         model.train()
@@ -750,7 +772,9 @@ def train_component():
             best_auc = auc
             checkpoint = {'architecture': architecture,
                           'state_dict': {key: value.detach().cpu() for key, value in model.state_dict().items()}}
-            torch.save(checkpoint, model_path)
+            temporary = model_path.with_suffix('.pth.tmp')
+            torch.save(checkpoint, temporary)
+            temporary.replace(model_path)
             config = {'architecture': architecture, 'image_size': image_size,
                       'dropout': DROPOUT, 'threshold': THRESHOLD,
                       'category_ids': CATEGORY_IDS, 'label_names': LABEL_NAMES,
@@ -758,7 +782,7 @@ def train_component():
                       'checkpoint_file': model_path.name, 'best_macro_auc': auc,
                       'baseline_macro_auc': baseline_auc, 'selection_metric': 'independent_valid_study_macro_auc',
                       'pretrain_url': weights.url, 'pretrain_sha256': expected_hash,
-                      'best_epoch': epoch, 'seed': SEED}
+                      'best_epoch': previous_epoch + epoch, 'seed': SEED}
             config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding='utf-8')
             logger.write('独立 valid 分支 AUC 提升，已保存 %s 候选，尚未替换提交模型。' % architecture)
     logger.write('训练完成；%s 最佳独立 valid AUC=%.8f；原基线=%.8f。' % (architecture, best_auc, baseline_auc))
@@ -766,15 +790,18 @@ def train_component():
 
 
 def finalize_three_model_ensemble():
-    """三分支等权融合；仅独立 valid Study AUC 严格优于原模型才切换预测入口。"""
+    """Validate resumed branches and promote only if the current ensemble improves."""
     from model import ImageDataset
     from predict import predict
     from utils import load_records
 
     names = ('efficientnet_b3', 'convnext_tiny', 'densenet121')
     sizes = {'efficientnet_b3': 300, 'convnext_tiny': 384, 'densenet121': 384}
-    # 原 submission 独立 valid Study macro AUC；另有完整配置保留在 ../submission/model/。
-    baseline_auc = 0.7837364150221484
+    current_config_path = SUBMISSION_DIR / 'model' / 'three_model_config.json'
+    current_config = json.loads(current_config_path.read_text(encoding='utf-8'))
+    baseline_auc = max(0.7837364150221484, float(current_config['best_macro_auc']))
+    trial_dir = SUBMISSION_DIR.parent / '项目文档' / '训练记录' / 'submission2' / '续训候选'
+    promoted = {}
     records = load_records(DATA_ROOT / 'valid.csv', DATA_ROOT / 'valid', labeled=True)
     reference = None
     probabilities = []
@@ -785,6 +812,14 @@ def finalize_three_model_ensemble():
         config_path = CANDIDATE_CONFIG_DIR / ('candidate_%s.json' % name)
         if not model_path.is_file() or not config_path.is_file():
             raise FileNotFoundError('缺少三模型分支候选: %s' % name)
+        trial_path = trial_dir / model_path.name
+        trial_config_path = trial_dir / config_path.name
+        if trial_path.is_file() and trial_config_path.is_file():
+            original_auc = float(json.loads(config_path.read_text(encoding='utf-8'))['best_macro_auc'])
+            trial_auc = float(json.loads(trial_config_path.read_text(encoding='utf-8'))['best_macro_auc'])
+            if trial_auc > original_auc:
+                promoted[name] = (trial_path, trial_config_path, model_path, config_path)
+                model_path, config_path = trial_path, trial_config_path
         config = json.loads(config_path.read_text(encoding='utf-8'))
         if config.get('architecture') != name or int(config.get('image_size', 0)) != sizes[name]:
             raise ValueError('分支配置与预定架构/输入尺寸不一致: %s' % name)
@@ -823,7 +858,7 @@ def finalize_three_model_ensemble():
     print('三模型融合 AUC=%.8f；权重=%s；原 submission AUC=%.8f' %
           (ensemble_auc, chosen_weights.tolist(), baseline_auc), flush=True)
     if not math.isfinite(ensemble_auc) or ensemble_auc <= baseline_auc:
-        print('未超过原独立 valid AUC，保留原模型和 submission2/submission.csv。', flush=True)
+        print('未超过当前三模型独立 valid AUC，保留原模型和 submission2/submission.csv。', flush=True)
         return ensemble_auc
     config = {
         'architectures': list(names), 'image_sizes': sizes,
@@ -837,8 +872,28 @@ def finalize_three_model_ensemble():
         'saved_at': datetime.now().astimezone().isoformat(timespec='seconds'),
     }
     path = SUBMISSION_DIR / 'model' / 'three_model_config.json'
-    path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding='utf-8')
-    result = predict(device=device)
+    backup_dir = trial_dir / '回退备份'
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    for _name, (_trial, _trial_config, model_target, config_target) in promoted.items():
+        shutil.copy2(model_target, backup_dir / model_target.name)
+        shutil.copy2(config_target, backup_dir / config_target.name)
+    shutil.copy2(path, backup_dir / path.name)
+    try:
+        for _name, (trial, trial_config, model_target, config_target) in promoted.items():
+            shutil.copy2(trial, model_target)
+            shutil.copy2(trial_config, config_target)
+        path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding='utf-8')
+        trial_csv = trial_dir / 'submission2_trial.csv'
+        result = predict(device=device, output_csv=trial_csv)
+        if result['row_count'] != 14140 or result['study_count'] != 1414:
+            raise ValueError('三模型预测 CSV 尺寸异常。')
+        trial_csv.replace(SUBMISSION_DIR / 'submission.csv')
+    except Exception:
+        for _name, (_trial, _trial_config, model_target, config_target) in promoted.items():
+            shutil.copy2(backup_dir / model_target.name, model_target)
+            shutil.copy2(backup_dir / config_target.name, config_target)
+        shutil.copy2(backup_dir / path.name, path)
+        raise
     print('三模型已通过 AUC 门槛并生成 CSV: %s' % result['output_csv'], flush=True)
     return ensemble_auc
 

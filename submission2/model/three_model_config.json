@@ -16,8 +16,8 @@
   },
   "blend_weights": {
     "efficientnet_b3": 0.2,
-    "convnext_tiny": 0.7,
-    "densenet121": 0.1
+    "convnext_tiny": 0.6,
+    "densenet121": 0.2
   },
   "category_ids": [
     1,
@@ -51,13 +51,13 @@
   ],
   "dropout": 0.2,
   "threshold": 0.5,
-  "best_macro_auc": 0.7952341806618107,
-  "baseline_macro_auc": 0.7837364150221484,
+  "best_macro_auc": 0.797283295280946,
+  "baseline_macro_auc": 0.7952341806618107,
   "individual_macro_auc": {
     "efficientnet_b3": 0.7714880273795256,
-    "convnext_tiny": 0.7944502671676916,
+    "convnext_tiny": 0.7960555265109301,
     "densenet121": 0.758579450254712
   },
   "selection_metric": "independent_valid_study_macro_auc",
-  "saved_at": "2026-10-30T20:50:37+08:00"
+  "saved_at": "2026-10-31T13:45:47+08:00"
 }

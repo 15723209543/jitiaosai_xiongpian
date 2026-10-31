@@ -1,0 +1,12 @@
+{
+  "architecture": "swin_t_local_convnext_tiny_global",
+  "input_size": 384,
+  "swin_input_size": 224,
+  "alpha": 0.3,
+  "best_epoch": 1,
+  "best_macro_auc": 0.7968818191141427,
+  "cnn_sha256": "54fb9a7def385c703319feaff0d4b44d6ca7f1d49aac2e027544955ba24d4a50",
+  "swin_pretrain_sha256": "704ceda373461b0a224fcdddd75cd2a5e9f8064512ed47adbddef7f343fd147b",
+  "selection_metric": "independent_valid_study_macro_auc",
+  "saved_at": "2026-10-31T14:00:42+08:00"
+}

@@ -33,3 +33,16 @@ __pycache__/
 
 # PDF 临时渲染预览
 /*_render_check/
+
+# Ongoing checkpoint trials live with the experiment logs, outside official packages.
+/项目文档/训练记录/submission2/续训候选/*.pth
+/项目文档/训练记录/submission2/续训候选/*.tmp
+/项目文档/训练记录/submission2/续训候选/*_stdout.log
+/项目文档/训练记录/submission2/续训候选/*_stderr.log
+/项目文档/训练记录/submission2/续训候选/回退备份/
+/项目文档/训练记录/submission2/续训候选/*_trial.csv
+/项目文档/训练记录/submission3/*.pth
+/项目文档/训练记录/submission3/*.tmp
+/项目文档/训练记录/submission3/*_trial.csv
+/项目文档/训练记录/submission3/*_stdout.log
+/项目文档/训练记录/submission3/*_stderr.log

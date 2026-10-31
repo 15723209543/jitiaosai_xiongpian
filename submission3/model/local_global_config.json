@@ -1,0 +1,55 @@
+{
+  "architectures": [
+    "efficientnet_b3",
+    "convnext_tiny",
+    "densenet121",
+    "local_global"
+  ],
+  "image_sizes": {
+    "efficientnet_b3": 300,
+    "convnext_tiny": 384,
+    "densenet121": 384,
+    "local_global": 384
+  },
+  "blend_weights": {
+    "efficientnet_b3": 0.16000000000000003,
+    "convnext_tiny": 0.48,
+    "densenet121": 0.16000000000000003,
+    "local_global": 0.2
+  },
+  "category_ids": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "label_names": [
+    "Enlarged Cardiomediastinum",
+    "Pneumothorax",
+    "Consolidation",
+    "Pneumonia",
+    "Edema",
+    "Cardiomegaly",
+    "Atelectasis",
+    "Lung Opacity",
+    "Pleural Effusion",
+    "No Finding"
+  ],
+  "submission_columns": [
+    "Subject_id",
+    "Study_id",
+    "Predict_class",
+    "Probability"
+  ],
+  "threshold": 0.5,
+  "best_macro_auc": 0.7975630410667225,
+  "baseline_macro_auc": 0.797283295280946,
+  "selection_metric": "independent_valid_study_macro_auc",
+  "saved_at": "2026-10-31T14:25:46+08:00"
+}

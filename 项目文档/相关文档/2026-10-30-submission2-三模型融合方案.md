@@ -38,3 +38,7 @@ Torchvision 模型说明：<https://docs.pytorch.org/vision/main/models/generate
 ## 提交目录整理
 
 旧双模型副本及 EfficientNet-B0 预训练权重已从 `submission2/` 移除，三份训练候选 JSON 归入 `项目文档/训练记录/submission2/候选配置/`。正式提交目录仅保留三模型推理及复现所需文件；模型核验表已按实际文件重算。
+
+## 2026-10-31 ConvNeXt 续训
+
+从既有最佳 ConvNeXt-Tiny-384 权重再训练 2 轮，训练仍仅使用官方 train，独立 valid 仅用于选模。该分支最佳 Study macro AUC 从 0.79445027 升为 0.79605553。与原 B3、DenseNet121 分支按预定网格重新选择融合权重后，三模型独立 valid AUC 从 0.79523418 升为 **0.79728330**；权重为 B3 0.2、ConvNeXt 0.6、DenseNet 0.2。由此生成的新 `submission2/submission.csv` SHA-256 为 `1c469621bd1f0835f8b231264480da343b21b8fbdda83b496ba30926c944cd4c`，共 14,140 行、1,414 个 Study；尚无官网成绩。原获用户报告 75.51 分的 CSV 保存在 `项目文档/实验归档/历史评分结果/submission2_20261030_75_51.csv`，不可把旧官网成绩直接归给新 CSV。
