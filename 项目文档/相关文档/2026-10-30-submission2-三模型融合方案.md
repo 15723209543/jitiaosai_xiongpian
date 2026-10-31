@@ -42,3 +42,7 @@ Torchvision 模型说明：<https://docs.pytorch.org/vision/main/models/generate
 ## 2026-10-31 ConvNeXt 续训
 
 从既有最佳 ConvNeXt-Tiny-384 权重再训练 2 轮，训练仍仅使用官方 train，独立 valid 仅用于选模。该分支最佳 Study macro AUC 从 0.79445027 升为 0.79605553。与原 B3、DenseNet121 分支按预定网格重新选择融合权重后，三模型独立 valid AUC 从 0.79523418 升为 **0.79728330**；权重为 B3 0.2、ConvNeXt 0.6、DenseNet 0.2。由此生成的新 `submission2/submission.csv` SHA-256 为 `1c469621bd1f0835f8b231264480da343b21b8fbdda83b496ba30926c944cd4c`，共 14,140 行、1,414 个 Study；尚无官网成绩。原获用户报告 75.51 分的 CSV 保存在 `项目文档/实验归档/历史评分结果/submission2_20261030_75_51.csv`，不可把旧官网成绩直接归给新 CSV。
+
+## 2026-10-31 继续训练与最终选择
+
+ConvNeXt 从最佳候选再训练一轮，独立 valid AUC 为 0.79382634，低于其最佳 0.79605553，故没有替换。EfficientNet-B3 从最佳候选追加一轮后，独立 valid 分支 AUC 提升到 0.77437939；重新载入三分支并按同一预定网格选择权重 B3 0.2、ConvNeXt 0.7、DenseNet 0.1，三模型 Study macro AUC 从 0.79728330 升为 **0.79769484**。已据此生成新的 `submission2/submission.csv`，共 14,140 行、1,414 个 Study，SHA-256 为 `dbfddfd2f351cb8e5c4842f20b78bf6bd2f3b216d250557aaf2d5380adb0514f`。新 CSV 的官网成绩尚未知，旧 CSV 可从 Git 历史取回。

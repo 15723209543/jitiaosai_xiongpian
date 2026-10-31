@@ -1,0 +1,29 @@
+efficientnet_b3 独立划分: train=30344 张, valid=1422 张；输入=300；batch=4；epochs=1；显存上限=40%
+从 D:\胸片题\submission2\model\candidate_efficientnet_b3.pth 续训；此前最佳独立 valid AUC=0.77054455。
+原 submission 独立 valid Study macro AUC=0.78373642；单分支只作候选，最终按三模型融合 AUC 决定更新。
+efficientnet_b3 训练 epoch 1/1 开始，进度: 0/30344
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 236/30344, loss=0.12019, time: 20.00s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 1664/30344, loss=0.11196, time: 40.02s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 3064/30344, loss=0.11185, time: 60.03s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 4504/30344, loss=0.11222, time: 80.03s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 5932/30344, loss=0.11266, time: 100.05s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 7384/30344, loss=0.11286, time: 120.06s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 8820/30344, loss=0.11295, time: 140.08s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 10240/30344, loss=0.11308, time: 160.08s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 11648/30344, loss=0.11272, time: 180.09s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 13064/30344, loss=0.11253, time: 200.11s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 14468/30344, loss=0.11266, time: 220.12s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 15900/30344, loss=0.11258, time: 240.12s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 17328/30344, loss=0.11270, time: 260.12s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 18756/30344, loss=0.11227, time: 280.12s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 20148/30344, loss=0.11211, time: 300.14s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 21576/30344, loss=0.11208, time: 320.14s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 23004/30344, loss=0.11186, time: 340.16s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 24408/30344, loss=0.11165, time: 360.17s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 25820/30344, loss=0.11158, time: 380.19s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 27248/30344, loss=0.11168, time: 400.20s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 28664/30344, loss=0.11163, time: 420.20s
+efficientnet_b3 训练 epoch 1/1 进行中，进度: 30080/30344, loss=0.11160, time: 440.22s
+epoch 1/1 | train loss=0.111596 | valid Study macro AUC=0.77437939 | 462.7s
+独立 valid 分支 AUC 提升，已保存 efficientnet_b3 候选，尚未替换提交模型。
+训练完成；efficientnet_b3 最佳独立 valid AUC=0.77437939；原基线=0.78373642。

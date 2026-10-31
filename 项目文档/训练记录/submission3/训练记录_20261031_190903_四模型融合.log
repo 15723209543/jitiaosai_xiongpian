@@ -1,0 +1,25 @@
+检查 valid.csv 开始，进度: 0/1422
+Validated efficientnet_b3
+Validated convnext_tiny
+Validated densenet121
+Original AUC=0.79769484; recomputed baseline=0.79769484; best local fusion=0.79779081 at weight=0.10
+检查 test.csv 开始，进度: 0/2218
+4 模型预测（图片） 开始，进度: 0/2218
+4 模型预测（图片） 进行中，进度: 149/2218, time: 20.02s
+4 模型预测（图片） 进行中，进度: 300/2218, time: 40.03s
+4 模型预测（图片） 进行中，进度: 452/2218, time: 60.05s
+4 模型预测（图片） 进行中，进度: 606/2218, time: 80.06s
+4 模型预测（图片） 进行中，进度: 760/2218, time: 100.09s
+4 模型预测（图片） 进行中，进度: 914/2218, time: 120.11s
+4 模型预测（图片） 进行中，进度: 1064/2218, time: 140.11s
+4 模型预测（图片） 进行中，进度: 1212/2218, time: 160.12s
+4 模型预测（图片） 进行中，进度: 1361/2218, time: 180.16s
+4 模型预测（图片） 进行中，进度: 1514/2218, time: 200.17s
+4 模型预测（图片） 进行中，进度: 1662/2218, time: 220.22s
+4 模型预测（图片） 进行中，进度: 1814/2218, time: 240.24s
+4 模型预测（图片） 进行中，进度: 1964/2218, time: 260.24s
+4 模型预测（图片） 进行中，进度: 2111/2218, time: 280.25s
+4 模型预测完成：验证集选权融合。
+结果文件: D:\胸片题\项目文档\训练记录\submission3\submission3_trial.csv
+测试图片: 2218, Study: 1414, CSV结果行: 14140
+Promoted local-global fusion with AUC=0.79779081; CSV=D:\胸片题\submission3\submission.csv

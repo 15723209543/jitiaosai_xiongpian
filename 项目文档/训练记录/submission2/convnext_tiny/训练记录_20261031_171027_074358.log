@@ -1,0 +1,34 @@
+convnext_tiny 独立划分: train=30344 张, valid=1422 张；输入=384；batch=2；epochs=1；显存上限=40%
+从 D:\胸片题\项目文档\训练记录\submission2\续训候选\candidate_convnext_tiny.pth 续训；此前最佳独立 valid AUC=0.79605553。
+原 submission 独立 valid Study macro AUC=0.78373642；单分支只作候选，最终按三模型融合 AUC 决定更新。
+convnext_tiny 训练 epoch 1/1 开始，进度: 0/30344
+convnext_tiny 训练 epoch 1/1 进行中，进度: 390/30344, loss=0.10406, time: 20.00s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 1486/30344, loss=0.09972, time: 40.02s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 2586/30344, loss=0.10030, time: 60.03s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 3672/30344, loss=0.10022, time: 80.03s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 4758/30344, loss=0.10041, time: 100.03s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 5842/30344, loss=0.10090, time: 120.05s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 6910/30344, loss=0.10108, time: 140.06s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 7978/30344, loss=0.10130, time: 160.06s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 9054/30344, loss=0.10096, time: 180.06s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 10128/30344, loss=0.10083, time: 200.08s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 11210/30344, loss=0.10064, time: 220.08s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 12284/30344, loss=0.10040, time: 240.09s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 13338/30344, loss=0.09990, time: 260.11s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 14420/30344, loss=0.10010, time: 280.11s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 15506/30344, loss=0.09998, time: 300.12s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 16592/30344, loss=0.10004, time: 320.12s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 17660/30344, loss=0.09987, time: 340.14s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 18746/30344, loss=0.09944, time: 360.16s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 19828/30344, loss=0.09939, time: 380.16s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 20898/30344, loss=0.09923, time: 400.16s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 21978/30344, loss=0.09907, time: 420.17s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 23038/30344, loss=0.09884, time: 440.19s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 24110/30344, loss=0.09870, time: 460.19s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 25176/30344, loss=0.09856, time: 480.20s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 26250/30344, loss=0.09854, time: 500.20s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 27332/30344, loss=0.09865, time: 520.22s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 28412/30344, loss=0.09861, time: 540.22s
+convnext_tiny 训练 epoch 1/1 进行中，进度: 29488/30344, loss=0.09853, time: 560.24s
+epoch 1/1 | train loss=0.098503 | valid Study macro AUC=0.79382634 | 599.6s
+训练完成；convnext_tiny 最佳独立 valid AUC=0.79605553；原基线=0.78373642。

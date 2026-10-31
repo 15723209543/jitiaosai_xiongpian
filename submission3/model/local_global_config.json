@@ -12,10 +12,10 @@
     "local_global": 384
   },
   "blend_weights": {
-    "efficientnet_b3": 0.16000000000000003,
-    "convnext_tiny": 0.48,
-    "densenet121": 0.16000000000000003,
-    "local_global": 0.2
+    "efficientnet_b3": 0.18000000000000002,
+    "convnext_tiny": 0.63,
+    "densenet121": 0.09000000000000001,
+    "local_global": 0.1
   },
   "category_ids": [
     1,
@@ -48,8 +48,8 @@
     "Probability"
   ],
   "threshold": 0.5,
-  "best_macro_auc": 0.7975630410667225,
-  "baseline_macro_auc": 0.797283295280946,
+  "best_macro_auc": 0.7977908068502609,
+  "baseline_macro_auc": 0.7976948436660899,
   "selection_metric": "independent_valid_study_macro_auc",
-  "saved_at": "2026-10-31T14:25:46+08:00"
+  "saved_at": "2026-10-31T19:10:35+08:00"
 }

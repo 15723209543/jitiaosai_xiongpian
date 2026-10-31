@@ -8,9 +8,9 @@
 | `submission2/` | EfficientNet-B3、ConvNeXt-Tiny-384、DenseNet121-384 三模型融合；已从最佳 ConvNeXt 权重追加两轮 | 原版本 75.51；当前 CSV 未评分 |
 | `submission3/` | Swin-T 局部 + 冻结 ConvNeXt 全局分支，与现有三模型融合 | 新 CSV 未评分 |
 
-`submission2/` 的上一版 CSV 获用户报告的官网 **75.51** 分，已归档到 `项目文档/实验归档/历史评分结果/submission2_20261030_75_51.csv`。当前续训版独立 valid Study macro AUC 从 0.79523418 提升到 **0.79728330**；新 `submission2/submission.csv` SHA-256 为 `1c469621bd1f0835f8b231264480da343b21b8fbdda83b496ba30926c944cd4c`，官网分数尚未知。官网成绩与本地 AUC 口径不同。不要把官方 `test` 用于训练或调参。
+`submission2/` 的上一版 CSV 获用户报告的官网 **75.51** 分，已归档到 `项目文档/实验归档/历史评分结果/submission2_20261030_75_51.csv`。当前续训版独立 valid Study macro AUC 从 0.79523418 提升到 **0.79769484**；新 `submission2/submission.csv` SHA-256 为 `dbfddfd2f351cb8e5c4842f20b78bf6bd2f3b216d250557aaf2d5380adb0514f`，官网分数尚未知。官网成绩与本地 AUC 口径不同。不要把官方 `test` 用于训练或调参。
 
-`submission3/` 的局部全局分支与上述三模型融合后，独立 valid Study macro AUC 进一步达到 **0.79756304**。其 `submission.csv` SHA-256 为 `6f3f69d110c3dcb7417063a7ea860c1d499d1fe691b2cb6d94a3cb5bbbcadfb2`，官网分数同样未知。当前两份新 CSV 均为待官网验证的候选。
+`submission3/` 的局部全局分支与上述三模型融合后，独立 valid Study macro AUC 进一步达到 **0.79779081**。其 `submission.csv` SHA-256 为 `5d6c7b380073cd5d9b771e04e3a70faa37910b25bee13cbb91feed1b40839fca`，官网分数同样未知。当前两份新 CSV 均为待官网验证的候选。
 
 ## 根目录
 
