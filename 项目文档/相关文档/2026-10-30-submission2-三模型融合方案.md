@@ -46,3 +46,7 @@ Torchvision 模型说明：<https://docs.pytorch.org/vision/main/models/generate
 ## 2026-10-31 继续训练与最终选择
 
 ConvNeXt 从最佳候选再训练一轮，独立 valid AUC 为 0.79382634，低于其最佳 0.79605553，故没有替换。EfficientNet-B3 从最佳候选追加一轮后，独立 valid 分支 AUC 提升到 0.77437939；重新载入三分支并按同一预定网格选择权重 B3 0.2、ConvNeXt 0.7、DenseNet 0.1，三模型 Study macro AUC 从 0.79728330 升为 **0.79769484**。已据此生成新的 `submission2/submission.csv`，共 14,140 行、1,414 个 Study，SHA-256 为 `dbfddfd2f351cb8e5c4842f20b78bf6bd2f3b216d250557aaf2d5380adb0514f`。新 CSV 的官网成绩尚未知，旧 CSV 可从 Git 历史取回。
+
+## 2026-10-31 官网评分
+
+用户提供的官网截图显示：本版 CSV 于 2026-10-31 20:06:05 提交（ID 27518），得分 **75.75**。对应本地 CSV SHA-256 为 dbfddfd2f351cb8e5c4842f20b78bf6bd2f3b216d250557aaf2d5380adb0514f。截图中的文件名仅为 submission.csv，方案对应关系按用户说明记录；详见官网评分记录。
