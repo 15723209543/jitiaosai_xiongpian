@@ -1,8 +1,12 @@
 {
   "architecture": "convnext_tiny_study_queries",
-  "status": "untrained",
   "image_size": 320,
   "study_pool": "mean_logits",
+  "max_train_views": 2,
+  "best_macro_auc": 0.8006487005340613,
+  "best_epoch": 4,
   "selection_metric": "independent_valid_study_macro_auc",
-  "best_macro_auc": null
+  "source_sha256": "54fb9a7def385c703319feaff0d4b44d6ca7f1d49aac2e027544955ba24d4a50",
+  "seed": 42,
+  "saved_at": "2026-11-01T10:58:36+08:00"
 }

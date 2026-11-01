@@ -1,6 +1,6 @@
 # 明日三路线训练与两份提交选择
 
-状态：2026-10-31 完成 submission4 代码准备；尚未训练，尚无 submission4 模型或 CSV。不得将本目录当作已完成的官网提交包。
+状态：2026-11-01 submission4 已完成四轮训练、独立 valid 选模和 CSV 预测；最佳 Study macro AUC 0.80064870，官网分数仍待提交后确认。
 
 ## 今天的可核验基线
 
@@ -32,4 +32,4 @@ python submission4/code/predict.py
 python submission4/cost.py pictures_100 pictures_5
 ```
 
-正式训练后生成 `model/best_study_query.pth`、`model/study_query_config.json` 和 `submission.csv`，再更新 `模型核验材料与数据申明清单.xlsx`。目前只有代码和初始化权重，不含训练完成的 checkpoint、CSV 或官网分数。
+正式训练后生成 `model/best_study_query.pth`、`model/study_query_config.json` 和 `submission.csv`，再更新 `模型核验材料与数据申明清单.xlsx`。当前已生成训练完成的 checkpoint 与 CSV；官网分数仍未知。

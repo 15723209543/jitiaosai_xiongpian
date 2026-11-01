@@ -7,7 +7,7 @@
 | `submission/` | DenseNet121 + EfficientNet-B0 双模型，独立验证集选择 | 74.02 |
 | `submission2/` | EfficientNet-B3、ConvNeXt-Tiny-384、DenseNet121-384 三模型融合；已从最佳 ConvNeXt 权重追加两轮 | 75.75（本版） |
 | `submission3/` | Swin-T 局部 + 冻结 ConvNeXt 全局分支，与现有三模型融合 | 75.73（本版） |
-| `submission4/` | Study 级 ConvNeXt + 十类查询注意力头；代码已备，待明日训练 | 未训练、无 CSV |
+| `submission4/` | Study 级 ConvNeXt + 十类查询注意力头；2026-11-01 已训练四轮 | 未获官网评分；valid AUC 0.80064870 |
 
 `submission2/` 的上一版 CSV 获用户报告的官网 **75.51** 分，已归档到 `项目文档/实验归档/历史评分结果/submission2_20261030_75_51.csv`。当前续训版独立 valid Study macro AUC 从 0.79523418 提升到 **0.79769484**；新 `submission2/submission.csv` SHA-256 为 `dbfddfd2f351cb8e5c4842f20b78bf6bd2f3b216d250557aaf2d5380adb0514f`，官网成绩 **75.75**（2026-10-31 20:06:05，提交 ID 27518）。官网成绩与本地 AUC 口径不同。不要把官方 `test` 用于训练或调参。
 
@@ -16,7 +16,7 @@
 ## 根目录
 
 - `cxr_first/`：官方数据，包含 train、valid、test；已被 Git 忽略，不上传。
-- `submission/`、`submission2/`、`submission3/`：三套已训练的提交材料；`submission4/` 为明日待训练的新方案，当前没有可提交 CSV。只将所选目录的**内部内容**作为提交 ZIP 的根目录。
+- `submission/`、`submission2/`、`submission3/`：三套已训练的提交材料；`submission4/` 已完成新方案训练并生成 CSV。只将所选目录的**内部内容**作为提交 ZIP 的根目录。
 - `项目文档/实验归档/`：历史评分文件和旧实验材料。
 - `项目文档/相关文档/`：方案、论文核验、规则解释和历史说明。
 - `项目文档/训练记录/`：训练日志与候选配置。
@@ -34,3 +34,5 @@ python submission2/cost.py pictures_100 pictures_5
 ```
 
 `predict.py` 会覆盖该目录的 `submission.csv`；重跑前请备份已评分 CSV，并确认模型、配置与 CSV 对应。训练时先核对 GPU 空闲显存，避免影响其他任务。训练日志写入 `项目文档/训练记录/`。本项目仅用于竞赛研究，不用于临床诊断。
+
+2026-11-01：`submission4` 使用官方 train 18,513 Study 训练四轮、独立 valid 859 Study 选模；最佳第 4 轮 Study macro AUC **0.80064870**，高于当前 `submission3` 的 0.79779081。其 `submission.csv` 含 1,414 Study / 14,140 行，SHA-256 为 `0469d2934345d44b962e4abd607e34f0d7d585f965a4bc5d12ae344b6c2789c8`；官网成绩待用户提交后确认。

@@ -1,0 +1,83 @@
+GPU free=6944 MiB; fraction=0.4
+检查 train.csv 开始，进度: 0/30344
+检查 valid.csv 开始，进度: 0/1422
+submission4 split: train=18513 Study/30344 images, valid=859 Study/1422 images; epochs=4, study_batch=2, max_train_views=2
+epoch 1/4: 1000/18513 Study, loss=0.11784
+epoch 1/4: 2000/18513 Study, loss=0.12013
+epoch 1/4: 3000/18513 Study, loss=0.11805
+epoch 1/4: 4000/18513 Study, loss=0.11726
+epoch 1/4: 5000/18513 Study, loss=0.11674
+epoch 1/4: 6000/18513 Study, loss=0.11638
+epoch 1/4: 7000/18513 Study, loss=0.11594
+epoch 1/4: 8000/18513 Study, loss=0.11587
+epoch 1/4: 9000/18513 Study, loss=0.11633
+epoch 1/4: 10000/18513 Study, loss=0.11633
+epoch 1/4: 11000/18513 Study, loss=0.11603
+epoch 1/4: 12000/18513 Study, loss=0.11603
+epoch 1/4: 13000/18513 Study, loss=0.11606
+epoch 1/4: 14000/18513 Study, loss=0.11623
+epoch 1/4: 15000/18513 Study, loss=0.11622
+epoch 1/4: 16000/18513 Study, loss=0.11627
+epoch 1/4: 17000/18513 Study, loss=0.11614
+epoch 1/4: 18000/18513 Study, loss=0.11607
+epoch 1/4: loss=0.115975, valid Study macro AUC=0.80031863, seconds=793
+Saved D:\胸片题\submission4\model\best_study_query.pth with AUC=0.80031863
+epoch 2/4: 1000/18513 Study, loss=0.11326
+epoch 2/4: 2000/18513 Study, loss=0.11535
+epoch 2/4: 3000/18513 Study, loss=0.11555
+epoch 2/4: 4000/18513 Study, loss=0.11613
+epoch 2/4: 5000/18513 Study, loss=0.11517
+epoch 2/4: 6000/18513 Study, loss=0.11480
+epoch 2/4: 7000/18513 Study, loss=0.11517
+epoch 2/4: 8000/18513 Study, loss=0.11540
+epoch 2/4: 9000/18513 Study, loss=0.11531
+epoch 2/4: 10000/18513 Study, loss=0.11522
+epoch 2/4: 11000/18513 Study, loss=0.11508
+epoch 2/4: 12000/18513 Study, loss=0.11516
+epoch 2/4: 13000/18513 Study, loss=0.11527
+epoch 2/4: 14000/18513 Study, loss=0.11531
+epoch 2/4: 15000/18513 Study, loss=0.11538
+epoch 2/4: 16000/18513 Study, loss=0.11546
+epoch 2/4: 17000/18513 Study, loss=0.11518
+epoch 2/4: 18000/18513 Study, loss=0.11504
+epoch 2/4: loss=0.115113, valid Study macro AUC=0.80031563, seconds=773
+epoch 3/4: 1000/18513 Study, loss=0.11311
+epoch 3/4: 2000/18513 Study, loss=0.11286
+epoch 3/4: 3000/18513 Study, loss=0.11258
+epoch 3/4: 4000/18513 Study, loss=0.11401
+epoch 3/4: 5000/18513 Study, loss=0.11382
+epoch 3/4: 6000/18513 Study, loss=0.11373
+epoch 3/4: 7000/18513 Study, loss=0.11373
+epoch 3/4: 8000/18513 Study, loss=0.11392
+epoch 3/4: 9000/18513 Study, loss=0.11405
+epoch 3/4: 10000/18513 Study, loss=0.11420
+epoch 3/4: 11000/18513 Study, loss=0.11431
+epoch 3/4: 12000/18513 Study, loss=0.11433
+epoch 3/4: 13000/18513 Study, loss=0.11458
+epoch 3/4: 14000/18513 Study, loss=0.11453
+epoch 3/4: 15000/18513 Study, loss=0.11477
+epoch 3/4: 16000/18513 Study, loss=0.11465
+epoch 3/4: 17000/18513 Study, loss=0.11464
+epoch 3/4: 18000/18513 Study, loss=0.11450
+epoch 3/4: loss=0.114785, valid Study macro AUC=0.80011395, seconds=783
+epoch 4/4: 1000/18513 Study, loss=0.11335
+epoch 4/4: 2000/18513 Study, loss=0.11575
+epoch 4/4: 3000/18513 Study, loss=0.11469
+epoch 4/4: 4000/18513 Study, loss=0.11416
+epoch 4/4: 5000/18513 Study, loss=0.11451
+epoch 4/4: 6000/18513 Study, loss=0.11451
+epoch 4/4: 7000/18513 Study, loss=0.11415
+epoch 4/4: 8000/18513 Study, loss=0.11439
+epoch 4/4: 9000/18513 Study, loss=0.11458
+epoch 4/4: 10000/18513 Study, loss=0.11439
+epoch 4/4: 11000/18513 Study, loss=0.11461
+epoch 4/4: 12000/18513 Study, loss=0.11455
+epoch 4/4: 13000/18513 Study, loss=0.11426
+epoch 4/4: 14000/18513 Study, loss=0.11443
+epoch 4/4: 15000/18513 Study, loss=0.11432
+epoch 4/4: 16000/18513 Study, loss=0.11459
+epoch 4/4: 17000/18513 Study, loss=0.11430
+epoch 4/4: 18000/18513 Study, loss=0.11416
+epoch 4/4: loss=0.114112, valid Study macro AUC=0.80064870, seconds=773
+Saved D:\胸片题\submission4\model\best_study_query.pth with AUC=0.80064870
+Finished; best independent valid Study macro AUC=0.80064870
