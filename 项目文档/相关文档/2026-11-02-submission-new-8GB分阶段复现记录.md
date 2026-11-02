@@ -37,9 +37,13 @@ $env:CXR_GPU_MEMORY_FRACTION='0.65'
 - D2：独立 ImageNet 初始化，按相同划分训练 7/7 轮，最佳 macro AUROC 0.80920734（第 7 轮）。
 - D1 与 D2 的 Study 级十类概率等权平均，在同一 official valid 上的 macro AUROC 为 0.81249559。该数值只作开发期模型选择；未使用 test 标签。
 - 两份开发检查点分别为 `项目文档/训练记录/submission_new/检查点/develop_D1.pth` 和 `develop_D2.pth`，包含优化器与随机流，因体积大且非最终提交权重而保持本地 Git 忽略。
-- 两份 test 推理于 19:37–19:38 完成。阶段融合文件 `项目文档/训练记录/submission_new/开发候选/D1_D2_epoch7_ensemble_candidate.csv` 共 1,414 Study、14,140 行，每 Study 十类概率完整，SHA-256 `33bec0a504658941ba110f0fe2b981aef066e6ce30dc753f5eb65f41f1c4a922`。它是可供官网试分的阶段候选，**不是**报告中 D1/D2/E1 三成员全量训练后的 78.01 分模型；官网分数尚未知。正式 `submission_new/submission.csv` 未创建，已评分 `submission2` 保持不变。
+- 两份 test 推理于 19:37–19:38 完成。阶段融合文件 `项目文档/训练记录/submission_new/开发候选/D1_D2_epoch7_ensemble_candidate.csv` 共 1,414 Study、14,140 行，每 Study 十类概率完整，SHA-256 `b9fd32eec9e6f754e6658de29a2f2c4694f74ae311a2cf1b9e27af6a6a79b8d8`。它是可供官网试分的阶段候选，**不是**报告中 D1/D2/E1 三成员全量训练后的 78.01 分模型；官网分数尚未知。正式 `submission_new/submission.csv` 未创建，已评分 `submission2` 保持不变。
 - 青眼病任务先占用 GPU，明确释放后胸片训练；19:34–19:36 将 GPU 交还青眼病进行短测试，结束后收回。全程未结束对方进程。
 
 ## 21:10 收尾
 
 E1 于 20:55 从独立 ImageNet 初始化，按相同官方 train/valid 划分完成第 1/7 轮；valid Study macro AUROC 为 0.75168566，进度检查点保存在 `项目文档/训练记录/submission_new/检查点/develop_E1.pth`。按 D1、D2、E1 等权概率融合，valid AUC 为 0.80882109，低于 D1+D2 等权的 0.81249559；给 E1 5% 或 10% 权重也分别只有 0.81220176、0.81181802。因此不使用首轮 E1 替换阶段候选。E1 尚有 6 轮待续训，不能称为三成员方案完成。训练于 21:10 左右结束，没有继续占用 GPU。
+
+## 提交目录 CSV 位置修正
+
+用户于 2026-11-02 明确要求 CSV 放在比赛提交目录规定位置。已将上述经核验的两成员阶段候选原样复制为 `submission_new/submission.csv`；两份文件 SHA-256 同为 `b9fd32eec9e6f754e6658de29a2f2c4694f74ae311a2cf1b9e27af6a6a79b8d8`。先前“不生成正式目录 CSV”是复制前的时间盒约束，现以用户的新指示为准。该 CSV 仍只是阶段预测，官网成绩未知；`model/` 未包含对应的已训练双成员权重，不能将此目录宣称为完整的三成员可复现提交包。

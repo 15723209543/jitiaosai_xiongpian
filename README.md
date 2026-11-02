@@ -39,4 +39,6 @@ python submission2/cost.py pictures_100 pictures_5
 
 2026-11-01：`submission4` 使用官方 train 18,513 Study 训练四轮、独立 valid 859 Study 选模；最佳第 4 轮 Study macro AUC **0.80064870**，高于当前 `submission3` 的 0.79779081。其 `submission.csv` 含 1,414 Study / 14,140 行，SHA-256 为 `0469d2934345d44b962e4abd607e34f0d7d585f965a4bc5d12ae344b6c2789c8`；官网成绩由用户反馈为 **74.86**，低于 submission2 的 75.75；详见 2026-11-01 评分记录。
 
-2026-11-02：阶段候选 CSV 位于 `项目文档/训练记录/submission_new/开发候选/D1_D2_epoch7_ensemble_candidate.csv`（1,414 Study / 14,140 行）。它由 D1、D2 两成员等权融合生成，独立 valid Study macro AUROC 0.81249559；不代表原报告三成员最终 78.01 分模型。详见 `项目文档/相关文档/2026-11-02-submission-new-8GB分阶段复现记录.md`。
+2026-11-02：阶段候选 CSV 已按提交目录结构复制到 `submission_new/submission.csv`，原始候选保存在 `项目文档/训练记录/submission_new/开发候选/D1_D2_epoch7_ensemble_candidate.csv`（1,414 Study / 14,140 行）。它由 D1、D2 两成员等权融合生成，独立 valid Study macro AUROC 0.81249559；不代表原报告三成员最终 78.01 分模型。详见 `项目文档/相关文档/2026-11-02-submission-new-8GB分阶段复现记录.md`。
+
+`submission_new/submission.csv` 是可供试分的两成员阶段预测文件；`submission_new/model/` 尚无可发布的对应训练权重，故此目录尚不构成完整可复现的三成员模型提交包。

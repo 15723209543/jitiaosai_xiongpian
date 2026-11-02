@@ -17,3 +17,4 @@ submission4/model/*.json text eol=crlf
 submission_new/model/*.pth filter=lfs diff=lfs merge=lfs -text
 submission_new/pretrain_model/*.pth filter=lfs diff=lfs merge=lfs -text
 submission_new/submission.csv text eol=lf
+项目文档/训练记录/submission_new/开发候选/*.csv text eol=lf
