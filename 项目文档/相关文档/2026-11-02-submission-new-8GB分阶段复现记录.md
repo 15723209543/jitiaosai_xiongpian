@@ -1,0 +1,32 @@
+# submission_new：8GB GPU 分阶段复现记录
+
+2026-11-02 从远端 `06cfb19` 拉取 `submission_new`。用户提供的《胸片项目完整实验与提交报告_第1至21轮.md》记载第18轮三成员 EfficientNetV2-S 官网 78.01；远端只有代码和方案，没有该分数的训练权重、原始 runtime 或原始分组清单。用户确认没有原权重，必须从官方非医学 ImageNet 权重重新训练。官方 `efficientnet_v2_s-dd5fe13b.pth` 已下载并经代码中完整 SHA-256 `dd5fe13b1d60ec15317ccc8ca158186e134d3366c3dde9cb9a4e301f2dc66c74` 核验。
+
+## 与参考训练的资源差异
+
+参考方案在 RTX 4090 24GiB 上，以 Study batch 24，三份模型各训练 7 轮、SAM 每步两次前后向。当前机器为 RTX 5060 Laptop 8GiB，竞赛环境位于 `D:/cxr_competition_env/Scripts/python.exe`，Python 3.12.7、torch 2.10.0+cu130、torchvision 0.25.0+cu130。单批探针（384px，真实 EfficientNetV2-S + SAM，0.5 显存比例上限）记录：2 张合成图首步 3.635 秒、4 张图第二步 1.978 秒，后者 PyTorch 峰值分配约 1345MiB。这个探针不含真实图片解码；不能用来宣称完整训练速度。batch 24 在 8GB 上不可照用，改小批量会改变优化路径，因此本机结果只能称为同配方分阶段复现，不能称为逐值复得 78.01。
+
+## 今天的执行边界
+
+1. 与青眼病任务串行使用 GPU。青眼病任务先跑，明确释放后才启动胸片；胸片 DataLoader 最多 2 workers、torch 最多 4 CPU 线程，启动空闲显存至少 5000MiB，并设置本进程显存比例上限。
+2. `train.py` 新增每轮原子保存的本地检查点，含模型、EMA、优化器、GradScaler 和随机流；`CXR_NEW_RESUME=1` 可从已完成轮次继续。开发阶段可通过 `CXR_NEW_MEMBER=D1`、`CXR_NEW_STOP_AFTER_EPOCH=1` 先跑一轮并在独立 official valid 上记录 AUC。开发候选 CSV 只能写到独立的项目文档路径，不能覆盖正式 `submission_new/submission.csv`。
+3. 开发候选只用 official train 更新权重、official valid 评估；最终参考版必须重新从 ImageNet 开始，固定三个成员各 7 轮且 train+valid 全量训练，不能把已参与开发选择的权重冒称为参考报告的最终全量权重。全量版没有独立 valid AUC，不能用已并入训练的 valid 选 checkpoint。
+4. 20:30 前若三成员尚未完成，保留本地检查点和已完成的真实指标，明确报告完成轮数；不生成或推送伪装为 78.01 的正式 CSV。已获官网 75.75 的 `submission2` 保持不变。
+
+## 分阶段运行示例
+
+```powershell
+$env:CXR_NEW_STAGE='develop'
+$env:CXR_NEW_MEMBER='D1'
+$env:CXR_NEW_EPOCHS='7'
+$env:CXR_NEW_STOP_AFTER_EPOCH='1'
+$env:CXR_NEW_BATCH_SIZE='8'
+$env:CXR_NEW_RESUME='1'
+$env:CXR_NUM_THREADS='4'
+$env:CXR_NUM_WORKERS='2'
+$env:CXR_MIN_FREE_GPU_MB='5000'
+$env:CXR_GPU_MEMORY_FRACTION='0.65'
+& 'D:/cxr_competition_env/Scripts/python.exe' submission_new/code/train.py
+```
+
+以上 batch 8 仍需在正式启动前通过真实多视图单批显存探针；如果超出显存上限则降低批量，并重新估算时间。若已有开发检查点且要续跑第 2 轮，将 `CXR_NEW_STOP_AFTER_EPOCH` 改为 `2`，保留其他关键参数并设置 `CXR_NEW_RESUME=1`。开发候选的 CSV 必须显式指定 `CXR_NEW_CANDIDATE_PATH` 和 `CXR_NEW_OUTPUT`（项目文档内），推理代码会拒绝把候选写成正式 `submission_new/submission.csv`。

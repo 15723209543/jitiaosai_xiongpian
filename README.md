@@ -8,6 +8,7 @@
 | `submission2/` | EfficientNet-B3、ConvNeXt-Tiny-384、DenseNet121-384 三模型融合；已从最佳 ConvNeXt 权重追加两轮 | 75.75（本版） |
 | `submission3/` | Swin-T 局部 + 冻结 ConvNeXt 全局分支，与现有三模型融合 | 75.73（本版） |
 | `submission4/` | Study 级 ConvNeXt + 十类查询注意力头；2026-11-01 训练四轮 | 74.86（用户反馈）；valid AUC 0.80064870 |
+| `submission_new/` | EfficientNetV2-S + SAM/Mixup/EMA 三独立成员；正在按参考报告分阶段复现 | 未完成训练，无官网成绩 |
 
 `submission2/` 的上一版 CSV 获用户报告的官网 **75.51** 分，已归档到 `项目文档/实验归档/历史评分结果/submission2_20261030_75_51.csv`。当前续训版独立 valid Study macro AUC 从 0.79523418 提升到 **0.79769484**；新 `submission2/submission.csv` SHA-256 为 `dbfddfd2f351cb8e5c4842f20b78bf6bd2f3b216d250557aaf2d5380adb0514f`，官网成绩 **75.75**（2026-10-31 20:06:05，提交 ID 27518）。官网成绩与本地 AUC 口径不同。不要把官方 `test` 用于训练或调参。
 
@@ -17,6 +18,7 @@
 
 - `cxr_first/`：官方数据，包含 train、valid、test；已被 Git 忽略，不上传。
 - `submission/`、`submission2/`、`submission3/`：三套已训练的提交材料；`submission4/` 已完成新方案训练并生成 CSV。只将所选目录的**内部内容**作为提交 ZIP 的根目录。
+- `submission_new/`：远端新方案代码；2026-11-02 仅已核验官方 ImageNet 初始化权重，尚未形成三成员正式模型或 CSV。阶段检查点存放在 `项目文档/训练记录/submission_new/`，不属于正式提交包。
 - `项目文档/实验归档/`：历史评分文件和旧实验材料。
 - `项目文档/相关文档/`：方案、论文核验、规则解释和历史说明。
 - `项目文档/训练记录/`：训练日志与候选配置。

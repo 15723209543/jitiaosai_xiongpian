@@ -49,3 +49,7 @@ __pycache__/
 
 /submission4/model/*.tmp
 /submission4/model/*.pth.tmp
+
+# 8GB GPU 的可续训状态和开发候选不属于正式提交包。
+/项目文档/训练记录/submission_new/检查点/
+/项目文档/训练记录/submission_new/开发候选/*.csv

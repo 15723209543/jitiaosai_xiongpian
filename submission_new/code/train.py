@@ -13,12 +13,13 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from model import StudyDataset, collate_studies, create_model, pool_study_logits
-from utils import (CONFIG_PATH, DATA_ROOT, GATES, MODEL_PATH, PRETRAIN_SHA256,
+from utils import (CONFIG_PATH, DATA_ROOT, GATES, MODEL_PATH, PRETRAIN_SHA256, ROOT,
                    Heartbeat, group_records, load_records)
 
-EPOCHS = 7
+EPOCHS = int(os.environ.get("CXR_NEW_EPOCHS", "7"))
 IMAGE_SIZE = 384
 EMA_DECAY = 0.999
+PROGRESS_DIR = ROOT / "项目文档" / "训练记录" / "submission_new" / "检查点"
 
 
 def member_recipes():
@@ -97,6 +98,68 @@ def set_seed(seed):
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
+
+def progress_path(stage, member):
+    return PROGRESS_DIR / f"{stage}_{member}.pth"
+
+
+def cpu_copy(value):
+    """把中间训练状态写到 CPU，避免保存时额外占用共享显存。"""
+    if isinstance(value, torch.Tensor):
+        return value.detach().cpu().clone()
+    if isinstance(value, dict):
+        return {key: cpu_copy(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [cpu_copy(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(cpu_copy(item) for item in value)
+    return copy.deepcopy(value)
+
+
+def save_progress(stage, recipe, epoch, batch_size, groups, model, ema, optimizer,
+                  scaler, best_auc, best_state, best_predictions, rng):
+    """每轮原子保存训练与随机流；此文件不是可提交的最终模型。"""
+    path = progress_path(stage, recipe["name"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = dict(format_version=1, stage=stage, recipe=recipe, epoch=epoch,
+                   batch_size=batch_size, train_studies=len(groups), image_size=IMAGE_SIZE,
+                   model=cpu_copy(model.state_dict()), ema=cpu_copy(ema.state_dict()),
+                   optimizer=cpu_copy(optimizer.state_dict()), scaler=scaler.state_dict(),
+                   best_auc=best_auc, best_state=best_state,
+                   best_predictions=best_predictions, python_rng=random.getstate(),
+                   numpy_rng=np.random.get_state(), torch_rng=torch.get_rng_state(),
+                   cuda_rng=torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+                   mixup_rng=copy.deepcopy(rng.bit_generator.state))
+    temporary = path.with_suffix(".pth.tmp")
+    torch.save(payload, temporary)
+    os.replace(temporary, path)
+    print(f"已保存可续训检查点：{path}，已完成 {epoch}/{EPOCHS} 轮", flush=True)
+
+
+def load_progress(stage, recipe, batch_size, groups, model, ema, optimizer, scaler, rng):
+    """只加载本机生成的训练检查点；目标总轮数可以从 7 向后增加。"""
+    path = progress_path(stage, recipe["name"])
+    if os.environ.get("CXR_NEW_RESUME", "0") != "1" or not path.is_file():
+        return 0, -1.0, None, None
+    saved = torch.load(path, map_location="cpu", weights_only=False)
+    expected = (stage, recipe, batch_size, len(groups), IMAGE_SIZE)
+    actual = (saved.get("stage"), saved.get("recipe"), saved.get("batch_size"),
+              saved.get("train_studies"), saved.get("image_size"))
+    if saved.get("format_version") != 1 or actual != expected or saved["epoch"] > EPOCHS:
+        raise ValueError("续训检查点与当前阶段、成员、批量或数据不匹配")
+    model.load_state_dict(saved["model"], strict=True)
+    ema.load_state_dict(saved["ema"], strict=True)
+    optimizer.load_state_dict(saved["optimizer"])
+    scaler.load_state_dict(saved["scaler"])
+    random.setstate(saved["python_rng"])
+    np.random.set_state(saved["numpy_rng"])
+    torch.set_rng_state(saved["torch_rng"])
+    if torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(saved["cuda_rng"])
+    rng.bit_generator.state = saved["mixup_rng"]
+    print(f"从 {path} 续训，已完成 {saved['epoch']}/{EPOCHS} 轮", flush=True)
+    return saved["epoch"], saved["best_auc"], saved["best_state"], saved["best_predictions"]
 
 
 def make_optimizer(model):
@@ -181,7 +244,7 @@ def validate(model, loader, device):
     return result, np.asarray(predicted)
 
 
-def train_member(recipe, groups, validation, device, batch_size, workers):
+def train_member(recipe, groups, validation, device, batch_size, workers, stage):
     """自编：一个成员独立初始化并训练；开发期选最佳，最终期固定第 7 轮。"""
     set_seed(recipe["seed"])
     model = create_model(pretrained=True).to(device)
@@ -199,7 +262,13 @@ def train_member(recipe, groups, validation, device, batch_size, workers):
                                   shuffle=False, num_workers=workers, collate_fn=collate_studies)
     best_auc, best_state, best_predictions = -1.0, None, None
     rng = np.random.default_rng(recipe["seed"] + 1010)
-    for epoch in range(EPOCHS):
+    start_epoch, best_auc, best_state, best_predictions = load_progress(
+        stage, recipe, batch_size, groups, model, ema, optimizer, scaler, rng)
+    stop_after = int(os.environ.get("CXR_NEW_STOP_AFTER_EPOCH", "0"))
+    if stop_after and start_epoch >= stop_after and start_epoch < EPOCHS:
+        print("当前检查点已经达到本次时间盒轮次；未启动重复训练。", flush=True)
+        return None, best_auc, best_predictions
+    for epoch in range(start_epoch, EPOCHS):
         model.train()
         for group in optimizer.param_groups:
             group["lr"] = group["base_lr"] * schedule_factor(epoch)
@@ -228,6 +297,11 @@ def train_member(recipe, groups, validation, device, batch_size, workers):
             message += (f", valid Study macro AUROC={auc:.8f}, "
                         f"此前最佳={previous_best:.8f}, {'更新' if improved else '保留'}")
         print(message, flush=True)
+        save_progress(stage, recipe, epoch + 1, batch_size, groups, model, ema, optimizer,
+                      scaler, best_auc, best_state, best_predictions, rng)
+        if stop_after and epoch + 1 >= stop_after and epoch + 1 < EPOCHS:
+            print("达到本次时间盒轮次；保留检查点，正式三成员模型尚未完成。", flush=True)
+            return None, best_auc, best_predictions
     if best_state is None:
         best_state = {key: value.detach().cpu().clone() for key, value in ema.state_dict().items()}
     del model, ema, optimizer
@@ -246,10 +320,21 @@ def train():
     workers = int(os.environ.get("CXR_NUM_WORKERS", "0"))
     if batch_size < 1 or workers < 0:
         raise ValueError("batch_size 至少 1，num_workers 不能为负")
+    if EPOCHS < 1:
+        raise ValueError("CXR_NEW_EPOCHS 至少为 1")
     torch.set_num_threads(int(os.environ.get("CXR_NUM_THREADS", "4")))
     if device.type == "cuda":
+        free, _ = torch.cuda.mem_get_info()
+        minimum = int(os.environ.get("CXR_MIN_FREE_GPU_MB", "5000"))
+        if minimum < 0 or free < minimum * 1024**2:
+            raise RuntimeError(f"空闲显存 {free // 1024**2} MiB，不满足 {minimum} MiB 门槛")
+        fraction = float(os.environ.get("CXR_GPU_MEMORY_FRACTION", "0.5"))
+        if not 0 < fraction <= 1:
+            raise ValueError("CXR_GPU_MEMORY_FRACTION 必须在 (0,1] 内")
+        torch.cuda.set_per_process_memory_fraction(fraction)
         total_gb = torch.cuda.get_device_properties(0).total_memory / 1024**3
-        print(f"GPU: {torch.cuda.get_device_name(0)}, 显存={total_gb:.1f}GiB", flush=True)
+        print(f"GPU: {torch.cuda.get_device_name(0)}, 显存={total_gb:.1f}GiB，"
+              f"启动空闲={free // 1024**2} MiB，本进程上限={fraction:.0%}", flush=True)
         if total_gb < 16 and batch_size >= 24:
             raise RuntimeError("参考 batch=24 需要约 24GiB GPU；本机显存不足。可设 CXR_NEW_BATCH_SIZE=2/4，"
                                "但这将不再是参考报告的精确批量配方。")
@@ -267,10 +352,18 @@ def train():
         groups, check = training, validation
         print(f"开发检查: train={len(groups)} Study，独立 valid={len(check)} Study。", flush=True)
     states, predictions = {}, []
-    for recipe in member_recipes():
+    selected = os.environ.get("CXR_NEW_MEMBER", "all").upper()
+    if selected not in {"ALL", "D1", "D2", "E1"}:
+        raise ValueError("CXR_NEW_MEMBER 只能是 all、D1、D2 或 E1")
+    recipes = [item for item in member_recipes()
+               if selected == "ALL" or item["name"] == selected]
+    for recipe in recipes:
         print(f'开始 {recipe["name"]}: seed={recipe["seed"]}, SAM rho={recipe["rho"]}, '
               f'batch={batch_size}, 轮次={EPOCHS}', flush=True)
-        state, best_auc, probabilities = train_member(recipe, groups, check, device, batch_size, workers)
+        state, best_auc, probabilities = train_member(
+            recipe, groups, check, device, batch_size, workers, stage)
+        if state is None:
+            return
         states[recipe["name"]] = state
         if probabilities is not None:
             predictions.append(probabilities)
@@ -281,6 +374,9 @@ def train():
         labels = np.stack([group["labels"] for group in validation])
         print(f"开发期三成员融合 valid Study macro AUROC={macro_auc(labels, fused):.8f}；"
               "未写最终模型/CSV。", flush=True)
+        return
+    if selected != "ALL":
+        print("仅完成单成员训练；保留检查点，不写三成员正式模型。", flush=True)
         return
     checkpoint = dict(architecture="efficientnet_v2_s_study_triple", stage="final",
                       image_size=IMAGE_SIZE, epochs=EPOCHS, members=states, gates=list(GATES),
