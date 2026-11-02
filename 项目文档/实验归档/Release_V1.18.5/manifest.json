@@ -1,0 +1,30 @@
+[
+  {
+    "folder": "submission",
+    "archive": "legacy_submission.zip",
+    "files": 15,
+    "bytes": 99293941,
+    "sha256": "fd38058752bb4acd2d4cb71dbe568e567f925304f912102d62a087a2e6dfffb5"
+  },
+  {
+    "folder": "submission2",
+    "archive": "legacy_submission2.zip",
+    "files": 18,
+    "bytes": 380135563,
+    "sha256": "d64b58cde58212cbb061cf491ef1a58225444d83659435c840f0fff7d8330ae4"
+  },
+  {
+    "folder": "submission3",
+    "archive": "legacy_submission3.zip",
+    "files": 18,
+    "bytes": 407693821,
+    "sha256": "54874290b6bf9f386582f20579d0b1b6335f5d945992ee613f6d270961ac2a35"
+  },
+  {
+    "folder": "submission4",
+    "archive": "legacy_submission4.zip",
+    "files": 16,
+    "bytes": 339690502,
+    "sha256": "5d6f3d99ee3db35897d79fb9db012879d1447733e385c6dccf7fa62133969509"
+  }
+]

@@ -51,6 +51,12 @@ __pycache__/
 /submission4/model/*.pth.tmp
 
 # 8GB GPU 的可续训状态和开发候选不属于正式提交包。
-/项目文档/训练记录/submission_new/检查点/
-/项目文档/训练记录/submission_new/开发候选/*.csv
-/项目文档/训练记录/submission_new/*.log
+/项目文档/训练记录/submission/检查点/
+/项目文档/训练记录/submission/开发候选/*.csv
+/项目文档/训练记录/submission/*.log
+
+# 本地完整归档上传到 GitHub Release；不进入 Git 树。
+/项目文档/实验归档/Release_V1.18.5/*.zip
+/项目文档/实验归档/Release_V1.18.5/source_folders/
+
+/项目文档/训练记录/submission/候选最终模型/

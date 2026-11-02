@@ -1,44 +1,19 @@
-# 胸片多标签分类竞赛项目
+# 2026 胸片多标签分类竞赛
 
-本仓库用于 2026 年第八届全国高校计算机能力挑战赛胸片赛题。各提交目录均按《比赛参赛规则》附录 A 组织：`code/`（`train.py`、`predict.py`、`model.py`、`utils.py`、`requirements.txt`）、`model/`、`pretrain_model/`、`licenses/`、`cost.py`、`模型核验材料与数据申明清单.xlsx`、`submission.csv`。
+## 当前提交
 
-| 目录 | 方案 | 官网分数 |
-|---|---|---:|
-| `submission/` | DenseNet121 + EfficientNet-B0 双模型，独立验证集选择 | 74.02 |
-| `submission2/` | EfficientNet-B3、ConvNeXt-Tiny-384、DenseNet121-384 三模型融合；已从最佳 ConvNeXt 权重追加两轮 | 75.75（本版） |
-| `submission3/` | Swin-T 局部 + 冻结 ConvNeXt 全局分支，与现有三模型融合 | 75.73（本版） |
-| `submission4/` | Study 级 ConvNeXt + 十类查询注意力头；2026-11-01 训练四轮 | 74.86（用户反馈）；valid AUC 0.80064870 |
-| `submission_new/` | EfficientNetV2-S + SAM/Mixup/EMA 分阶段复现；D1、D2 各完成 7 轮，E1 完成 1/7 轮 | 两成员独立 valid 融合 AUC 0.81249559；无官网成绩 |
+`submission/` 是唯一正在维护的提交目录，按比赛附录 A 放置 `code/`、`model/`、`pretrain_model/`、`licenses/`、`cost.py`、`submission.csv` 和模型核验表。2026-11-02 官网提交 ID **29697**，用户提供的截图显示得分 **77.70**。CSV 的 SHA-256 为 `b9fd32eec9e6f754e6658de29a2f2c4694f74ae311a2cf1b9e27af6a6a79b8d8`。
 
-`submission2/` 的上一版 CSV 获用户报告的官网 **75.51** 分，已归档到 `项目文档/实验归档/历史评分结果/submission2_20261030_75_51.csv`。当前续训版独立 valid Study macro AUC 从 0.79523418 提升到 **0.79769484**；新 `submission2/submission.csv` SHA-256 为 `dbfddfd2f351cb8e5c4842f20b78bf6bd2f3b216d250557aaf2d5380adb0514f`，官网成绩 **75.75**（2026-10-31 20:06:05，提交 ID 27518）。官网成绩与本地 AUC 口径不同。不要把官方 `test` 用于训练或调参。
+当前模型为两个独立 EfficientNetV2-S 成员 D1、D2，各用赛方 train 的 18,513 Study 训练 7 轮，在独立 official valid 859 Study 上选最佳 EMA；两成员等权融合的 Study macro AUC 为 **0.81249559**。`model/model.pt` 含两份部署权重，约 163 MB；加上官方 ImageNet 预训练权重约 250 MB，低于 500 MB。重跑 test 时与已评分 CSV 的概率最大绝对差约 1e-10。官网分数、独立 valid AUC 与预测概率是不同指标，不可互换。
 
-`submission3/` 的局部全局分支与上述三模型融合后，独立 valid Study macro AUC 进一步达到 **0.79779081**。其 `submission.csv` SHA-256 为 `5d6c7b380073cd5d9b771e04e3a70faa37910b25bee13cbb91feed1b40839fca`，官网成绩 **75.73**（2026-10-31 20:06:27，提交 ID 27519）。当前两份 CSV 已由用户提供的官网截图确认评分。
+## 后续复现
 
-## 根目录
+用户提供的第 1–21 轮报告所述最高 78.01 分方案为 D1、D2、E1 三成员各 7 轮，并在开发配方锁定后从 ImageNet 独立初始化、将赛方 train+valid 的 19,372 Study 全量重训。当前 E1 仅完成开发首轮，加入等权融合会把验证 AUC 降至 0.80882109，所以未进入 77.70 分模型。未获得报告原始权重；**尚未完成 78.01 的三成员复现**。
 
-- `cxr_first/`：官方数据，包含 train、valid、test；已被 Git 忽略，不上传。
-- `submission/`、`submission2/`、`submission3/`：三套已训练的提交材料；`submission4/` 已完成新方案训练并生成 CSV。只将所选目录的**内部内容**作为提交 ZIP 的根目录。
-- `submission_new/`：远端新方案代码；2026-11-02 仅已核验官方 ImageNet 初始化权重，尚未形成三成员正式模型或 CSV。阶段检查点存放在 `项目文档/训练记录/submission_new/`，不属于正式提交包。
-- `项目文档/实验归档/`：历史评分文件和旧实验材料。
-- `项目文档/相关文档/`：方案、论文核验、规则解释和历史说明。
-- `项目文档/训练记录/`：训练日志与候选配置。
-- 根目录两份 PDF：赛事原始规则；以赛事官网最新规则为准。
+本地可续训检查点位于 `项目文档/训练记录/submission/检查点/`（Git 忽略）。下一步先从 E1 第 1/7 轮检查点续训，在独立 valid 比较三成员与当前双成员，再固定配方做三成员 train+valid 全量训练；隐藏 test 只用于锁定模型后的预测，不用于调参。当前 `submission/` 模型与 CSV 在新候选完成核验前保留。详细参数、日志和结果见 `项目文档/相关文档/2026-11-02-submission-new-8GB分阶段复现记录.md`。
 
-2026-10-30 的历史 `submission3` 为 train+valid 合并训练、同集 AUC 仅观察的实验；历史 `submission4` 为 80% 抽样/互斥留出实验，其官网得分 72.38。两套旧方案的原始文件分别在 [submission3 Release](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/archive-submission3-20261030) 和 [submission4 Release](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/archive-submission4-20261030) 的 ZIP 中。实验记录保留在 `项目文档/`。当前主分支重新创建的 `submission3/` 是 2026-10-31 的 Swin 新实验，与历史同名归档不是同一方案；详见 [新方案说明](项目文档/相关文档/2026-10-31-submission3-局部全局融合方案.md)。
+## 旧版归档
 
-## 运行
+此前的 `submission`、`submission2`、`submission3`、`submission4` 已各自完整打包为 ZIP，存放于 GitHub Release `V1.18.5`；文件数、体积和 SHA-256 见 `项目文档/实验归档/Release_V1.18.5/manifest.json`。项目根目录只保留当前提交目录、被 Git 忽略的官方数据 `cxr_first/`、项目文档、两份比赛 PDF、README 及 Git 配置。
 
-在赛事指定的 Python / PyTorch 环境中，先阅读对应目录的 `code/requirements.txt` 和 `项目文档/相关文档/` 下的方案；从仓库根目录运行，例如：
-
-```powershell
-python submission2/code/predict.py
-python submission2/cost.py pictures_100 pictures_5
-```
-
-`predict.py` 会覆盖该目录的 `submission.csv`；重跑前请备份已评分 CSV，并确认模型、配置与 CSV 对应。训练时先核对 GPU 空闲显存，避免影响其他任务。训练日志写入 `项目文档/训练记录/`。本项目仅用于竞赛研究，不用于临床诊断。
-
-2026-11-01：`submission4` 使用官方 train 18,513 Study 训练四轮、独立 valid 859 Study 选模；最佳第 4 轮 Study macro AUC **0.80064870**，高于当前 `submission3` 的 0.79779081。其 `submission.csv` 含 1,414 Study / 14,140 行，SHA-256 为 `0469d2934345d44b962e4abd607e34f0d7d585f965a4bc5d12ae344b6c2789c8`；官网成绩由用户反馈为 **74.86**，低于 submission2 的 75.75；详见 2026-11-01 评分记录。
-
-2026-11-02：阶段候选 CSV 已按提交目录结构复制到 `submission_new/submission.csv`，原始候选保存在 `项目文档/训练记录/submission_new/开发候选/D1_D2_epoch7_ensemble_candidate.csv`（1,414 Study / 14,140 行）。它由 D1、D2 两成员等权融合生成，独立 valid Study macro AUROC 0.81249559；不代表原报告三成员最终 78.01 分模型。详见 `项目文档/相关文档/2026-11-02-submission-new-8GB分阶段复现记录.md`。
-
-`submission_new/submission.csv` 是可供试分的两成员阶段预测文件；`submission_new/model/` 尚无可发布的对应训练权重，故此目录尚不构成完整可复现的三成员模型提交包。
+明日具体执行命令与晋升标准见 `项目文档/相关文档/2026-11-03_三成员完整复现执行计划.md`。当前 `cost.py` 使用 5 张预热图、100 张测量图重复 3 轮，单图端到端平均 **79.946 ms**（RTX 5060，CUDA）。

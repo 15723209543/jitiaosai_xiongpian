@@ -1,8 +1,5 @@
-# 2026 赛项规程明确指定 Python 3.12、PyTorch 和 torchvision 版本。
+# Python 3.12；训练需要与 GPU 驱动匹配的 CUDA 版 PyTorch。
 torch==2.10.0
 torchvision==0.25.0
-
-# 以下是当前四个 Python 文件直接使用、且兼容 Python 3.12 的依赖。
 numpy>=1.26,<3
-pandas>=2.2,<4
 Pillow>=10,<13
