@@ -1,0 +1,299 @@
+"""78.01 参考配方的三成员训练；只有本文件写模型，不写提交 CSV。"""
+
+import copy
+import json
+import math
+import os
+import random
+from datetime import datetime
+
+import numpy as np
+import torch
+from torch import nn
+from torch.utils.data import DataLoader
+
+from model import StudyDataset, collate_studies, create_model, pool_study_logits
+from utils import (CONFIG_PATH, DATA_ROOT, GATES, MODEL_PATH, PRETRAIN_SHA256,
+                   Heartbeat, group_records, load_records)
+
+EPOCHS = 7
+IMAGE_SIZE = 384
+EMA_DECAY = 0.999
+
+
+def member_recipes():
+    """复用参考报告第 18 轮 D1/D2/E1；三个成员分别从 ImageNet 初始化。"""
+    return (dict(name="D1", seed=20261021, rho=0.05),
+            dict(name="D2", seed=20261022, rho=0.05),
+            dict(name="E1", seed=20261021, rho=0.10))
+
+
+def positive_weights(targets):
+    """复用参考报告 sqrt((N-n+)/n+) 规则，上下限 1/4；只统计训练 Study。"""
+    counts = targets.float().sum(0)
+    total = len(targets)
+    weights = ((total - counts) / counts.clamp_min(1)).sqrt().clamp(1, 4)
+    return torch.where(counts > 0, weights, torch.full_like(weights, 4.0))
+
+
+def schedule_factor(epoch):
+    """复用参考报告 warmup 2、cosine 30 的前七轮，而非 cosine 7。"""
+    if epoch < 2:
+        return (epoch + 1) / 2
+    return 0.01 + 0.99 * (1 + math.cos(math.pi * (epoch - 2) / 28)) / 2
+
+
+def apply_mixup(images, labels, study_index, signatures, alpha, rng):
+    """自编：仅配对视图数量与顺序相同的 Study，共享一个 Beta 系数。"""
+    if alpha <= 0:
+        return images, labels
+    source_images, source_labels = images.clone(), labels.clone()
+    mixed_images, mixed_labels = images.clone(), labels.clone()
+    buckets = {}
+    for position, signature in enumerate(signatures):
+        buckets.setdefault(signature, []).append(position)
+    for positions in buckets.values():
+        positions = list(rng.permutation(positions))
+        for left, right in zip(positions[::2], positions[1::2]):
+            left_indices = (study_index == left).nonzero(as_tuple=True)[0]
+            right_indices = (study_index == right).nonzero(as_tuple=True)[0]
+            if len(left_indices) != len(right_indices):
+                raise ValueError("同签名的 Study 视图数不一致")
+            weight = float(rng.beta(alpha, alpha))
+            mixed_images[left_indices] = weight * source_images[left_indices] + (1 - weight) * source_images[right_indices]
+            mixed_images[right_indices] = weight * source_images[right_indices] + (1 - weight) * source_images[left_indices]
+            mixed_labels[left] = weight * source_labels[left] + (1 - weight) * source_labels[right]
+            mixed_labels[right] = weight * source_labels[right] + (1 - weight) * source_labels[left]
+    return mixed_images, mixed_labels
+
+
+def macro_auc(labels, probabilities):
+    """自编：按并列值平均秩计算十类 Study macro AUROC；缺单侧类别不计入。"""
+    labels, probabilities = np.asarray(labels), np.asarray(probabilities)
+    scores = []
+    for column in range(labels.shape[1]):
+        y, p = labels[:, column], probabilities[:, column]
+        positives, negatives = int(y.sum()), len(y) - int(y.sum())
+        if not positives or not negatives:
+            continue
+        order = np.argsort(p, kind="stable")
+        values = p[order]
+        ranks = np.arange(1, len(y) + 1, dtype=np.float64)
+        _, starts, counts = np.unique(values, return_index=True, return_counts=True)
+        for start, count in zip(starts, counts):
+            if count > 1:
+                ranks[start:start + count] = (2 * start + count + 1) / 2
+        positive_rank = ranks[y[order] > 0.5].sum()
+        scores.append((positive_rank - positives * (positives + 1) / 2) / (positives * negatives))
+    if not scores:
+        raise ValueError("验证集所有类别均缺少阳性或阴性 Study")
+    return float(np.mean(scores))
+
+
+def set_seed(seed):
+    """自编：每个成员重新建立随机流，不能从另一个成员续训。"""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def make_optimizer(model):
+    """复用参考报告 AdamW 分组学习率；norm 和 bias 不做权重衰减。"""
+    groups = {}
+    for name, parameter in model.named_parameters():
+        if not parameter.requires_grad:
+            continue
+        head = name.startswith("classifier.")
+        decay = parameter.ndim >= 2 and not name.endswith(".bias")
+        key = (head, decay)
+        groups.setdefault(key, []).append(parameter)
+    return torch.optim.AdamW([
+        dict(params=params, lr=5e-4 if head else 1e-4,
+             base_lr=5e-4 if head else 1e-4, weight_decay=1e-4 if decay else 0.0)
+        for (head, decay), params in groups.items()])
+
+
+def ema_update(ema, model):
+    """自编：仅在 AdamW 成功更新后计算 EMA，BN 缓冲复制第一遍前向结果。"""
+    with torch.no_grad():
+        for old, new in zip(ema.parameters(), model.parameters()):
+            old.lerp_(new, 1 - EMA_DECAY)
+        for old, new in zip(ema.buffers(), model.buffers()):
+            old.copy_(new)
+
+
+def sam_batch(model, ema, optimizer, scaler, images, labels, indices, criterion, rho, device):
+    """自编：SAM 两次前后向共用增强样本；第二次不污染第一遍 BN 缓冲。"""
+    optimizer.zero_grad(set_to_none=True)
+    with torch.autocast(device_type=device.type, enabled=device.type == "cuda"):
+        first = criterion(pool_study_logits(model(images), indices, len(labels)), labels)
+    scaler.scale(first).backward()
+    parameters = [item for item in model.parameters() if item.grad is not None]
+    norm = torch.linalg.vector_norm(torch.stack([item.grad.detach().float().norm() for item in parameters]))
+    if not torch.isfinite(norm):
+        optimizer.zero_grad(set_to_none=True)
+        scaler.update(new_scale=scaler.get_scale() / 2)
+        return float(first.detach()), False
+    perturbations = []
+    with torch.no_grad():
+        for parameter in parameters:
+            delta = parameter.grad * (rho / norm.clamp_min(1e-12))
+            parameter.add_(delta)
+            perturbations.append(delta)
+    bn_snapshot = [(buffer, buffer.clone()) for name, buffer in model.named_buffers()
+                   if "running_" in name or "num_batches_tracked" in name]
+    optimizer.zero_grad(set_to_none=True)
+    try:
+        with torch.autocast(device_type=device.type, enabled=device.type == "cuda"):
+            second = criterion(pool_study_logits(model(images), indices, len(labels)), labels)
+        scaler.scale(second).backward()
+    finally:
+        with torch.no_grad():
+            for parameter, delta in zip(parameters, perturbations):
+                parameter.sub_(delta)
+            for buffer, original in bn_snapshot:
+                buffer.copy_(original)
+    scaler.unscale_(optimizer)
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+    old_scale = scaler.get_scale()
+    scaler.step(optimizer)
+    scaler.update()
+    updated = scaler.get_scale() >= old_scale
+    if updated:
+        ema_update(ema, model)
+    return float(second.detach()), updated
+
+
+@torch.inference_mode()
+def validate(model, loader, device):
+    """自编：仅开发阶段在独立 valid 上计算 Study AUC；全量阶段禁止调用。"""
+    model.eval()
+    actual, predicted = [], []
+    progress = Heartbeat("独立 valid", len(loader.dataset))
+    for images, targets, indices, _, _, _ in loader:
+        logits = pool_study_logits(model(images.to(device)), indices.to(device), len(targets))
+        actual.extend(targets.numpy())
+        predicted.extend(torch.sigmoid(logits.float()).cpu().numpy())
+        progress.update(len(actual))
+    result = macro_auc(actual, predicted)
+    return result, np.asarray(predicted)
+
+
+def train_member(recipe, groups, validation, device, batch_size, workers):
+    """自编：一个成员独立初始化并训练；开发期选最佳，最终期固定第 7 轮。"""
+    set_seed(recipe["seed"])
+    model = create_model(pretrained=True).to(device)
+    ema = copy.deepcopy(model).eval()
+    optimizer = make_optimizer(model)
+    scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
+    weights = positive_weights(torch.as_tensor(np.stack([group["labels"] for group in groups]))).to(device)
+    criterion = nn.BCEWithLogitsLoss(pos_weight=weights)
+    dataset = StudyDataset(groups, train=True, size=IMAGE_SIZE)
+    loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=workers,
+                        pin_memory=device.type == "cuda", collate_fn=collate_studies)
+    valid_loader = None
+    if validation is not None:
+        valid_loader = DataLoader(StudyDataset(validation, train=False, size=IMAGE_SIZE), batch_size=1,
+                                  shuffle=False, num_workers=workers, collate_fn=collate_studies)
+    best_auc, best_state, best_predictions = -1.0, None, None
+    rng = np.random.default_rng(recipe["seed"] + 1010)
+    for epoch in range(EPOCHS):
+        model.train()
+        for group in optimizer.param_groups:
+            group["lr"] = group["base_lr"] * schedule_factor(epoch)
+        progress = Heartbeat(f'{recipe["name"]} epoch {epoch + 1}/{EPOCHS}', len(dataset))
+        seen, loss_sum, steps = 0, 0.0, 0
+        for images, targets, indices, signatures, _, _ in loader:
+            images, targets = apply_mixup(images, targets, indices, signatures, 0.2, rng)
+            images = images.to(device, non_blocking=True)
+            targets = targets.to(device, non_blocking=True)
+            indices = indices.to(device, non_blocking=True)
+            loss, updated = sam_batch(model, ema, optimizer, scaler, images, targets, indices,
+                                      criterion, recipe["rho"], device)
+            seen += len(targets)
+            loss_sum += loss * len(targets)
+            steps += int(updated)
+            progress.update(seen, f"loss={loss_sum/seen:.5f}, 成功更新={steps}")
+        message = f'{recipe["name"]} epoch {epoch + 1}/{EPOCHS}: loss={loss_sum/seen:.6f}, 成功更新={steps}'
+        if valid_loader is not None:
+            auc, probabilities = validate(ema, valid_loader, device)
+            previous_best = best_auc
+            improved = auc > previous_best
+            if improved:
+                best_auc = auc
+                best_state = {key: value.detach().cpu().clone() for key, value in ema.state_dict().items()}
+                best_predictions = probabilities
+            message += (f", valid Study macro AUROC={auc:.8f}, "
+                        f"此前最佳={previous_best:.8f}, {'更新' if improved else '保留'}")
+        print(message, flush=True)
+    if best_state is None:
+        best_state = {key: value.detach().cpu().clone() for key, value in ema.state_dict().items()}
+    del model, ema, optimizer
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    return best_state, best_auc, best_predictions
+
+
+def train():
+    """自编：最终阶段固定配方并入官方 valid；只有开发阶段使用独立验证。"""
+    stage = os.environ.get("CXR_NEW_STAGE", "final").lower()
+    if stage not in {"develop", "final"}:
+        raise ValueError("CXR_NEW_STAGE 只能是 develop 或 final")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    batch_size = int(os.environ.get("CXR_NEW_BATCH_SIZE", "24"))
+    workers = int(os.environ.get("CXR_NUM_WORKERS", "0"))
+    if batch_size < 1 or workers < 0:
+        raise ValueError("batch_size 至少 1，num_workers 不能为负")
+    torch.set_num_threads(int(os.environ.get("CXR_NUM_THREADS", "4")))
+    if device.type == "cuda":
+        total_gb = torch.cuda.get_device_properties(0).total_memory / 1024**3
+        print(f"GPU: {torch.cuda.get_device_name(0)}, 显存={total_gb:.1f}GiB", flush=True)
+        if total_gb < 16 and batch_size >= 24:
+            raise RuntimeError("参考 batch=24 需要约 24GiB GPU；本机显存不足。可设 CXR_NEW_BATCH_SIZE=2/4，"
+                               "但这将不再是参考报告的精确批量配方。")
+    else:
+        print("当前只有 CPU；三个 EfficientNetV2-S + SAM 将非常慢，建议改用 GPU。", flush=True)
+    training = group_records(load_records(DATA_ROOT / "train.csv", DATA_ROOT / "train"))
+    validation = group_records(load_records(DATA_ROOT / "valid.csv", DATA_ROOT / "valid"))
+    if stage == "final":
+        overlap = {group["study"] for group in training} & {group["study"] for group in validation}
+        if overlap:
+            raise ValueError("官方 train 与 valid 有重复 Study，禁止直接合并")
+        groups, check = training + validation, None
+        print(f"最终全量训练: {len(groups)} Study；valid 已并入训练，不再报告独立验证 AUC。", flush=True)
+    else:
+        groups, check = training, validation
+        print(f"开发检查: train={len(groups)} Study，独立 valid={len(check)} Study。", flush=True)
+    states, predictions = {}, []
+    for recipe in member_recipes():
+        print(f'开始 {recipe["name"]}: seed={recipe["seed"]}, SAM rho={recipe["rho"]}, '
+              f'batch={batch_size}, 轮次={EPOCHS}', flush=True)
+        state, best_auc, probabilities = train_member(recipe, groups, check, device, batch_size, workers)
+        states[recipe["name"]] = state
+        if probabilities is not None:
+            predictions.append(probabilities)
+            print(f'{recipe["name"]} 自身最佳 valid AUROC={best_auc:.8f}', flush=True)
+    if stage == "develop":
+        from model import mean_member_probabilities
+        fused = mean_member_probabilities([torch.from_numpy(item) for item in predictions]).numpy()
+        labels = np.stack([group["labels"] for group in validation])
+        print(f"开发期三成员融合 valid Study macro AUROC={macro_auc(labels, fused):.8f}；"
+              "未写最终模型/CSV。", flush=True)
+        return
+    checkpoint = dict(architecture="efficientnet_v2_s_study_triple", stage="final",
+                      image_size=IMAGE_SIZE, epochs=EPOCHS, members=states, gates=list(GATES),
+                      pretrained_sha256=PRETRAIN_SHA256,
+                      train_studies=len(groups), created_at=datetime.now().isoformat())
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temporary = MODEL_PATH.with_suffix(".pth.tmp")
+    torch.save(checkpoint, temporary)
+    os.replace(temporary, MODEL_PATH)
+    CONFIG_PATH.write_text(json.dumps({key: value for key, value in checkpoint.items() if key != "members"},
+                                      ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"三成员最终权重已保存: {MODEL_PATH}；仅 predict.py 会生成 CSV。", flush=True)
+
+
+if __name__ == "__main__":
+    train()
