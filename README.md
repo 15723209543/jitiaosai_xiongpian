@@ -8,7 +8,7 @@
 | `submission2/` | EfficientNet-B3、ConvNeXt-Tiny-384、DenseNet121-384 三模型融合；已从最佳 ConvNeXt 权重追加两轮 | 75.75（本版） |
 | `submission3/` | Swin-T 局部 + 冻结 ConvNeXt 全局分支，与现有三模型融合 | 75.73（本版） |
 | `submission4/` | Study 级 ConvNeXt + 十类查询注意力头；2026-11-01 训练四轮 | 74.86（用户反馈）；valid AUC 0.80064870 |
-| `submission_new/` | EfficientNetV2-S + SAM/Mixup/EMA 三独立成员；正在按参考报告分阶段复现 | 未完成训练，无官网成绩 |
+| `submission_new/` | EfficientNetV2-S + SAM/Mixup/EMA 分阶段复现；D1、D2 各完成 7 轮，E1 完成 1/7 轮 | 两成员独立 valid 融合 AUC 0.81249559；无官网成绩 |
 
 `submission2/` 的上一版 CSV 获用户报告的官网 **75.51** 分，已归档到 `项目文档/实验归档/历史评分结果/submission2_20261030_75_51.csv`。当前续训版独立 valid Study macro AUC 从 0.79523418 提升到 **0.79769484**；新 `submission2/submission.csv` SHA-256 为 `dbfddfd2f351cb8e5c4842f20b78bf6bd2f3b216d250557aaf2d5380adb0514f`，官网成绩 **75.75**（2026-10-31 20:06:05，提交 ID 27518）。官网成绩与本地 AUC 口径不同。不要把官方 `test` 用于训练或调参。
 
@@ -38,3 +38,5 @@ python submission2/cost.py pictures_100 pictures_5
 `predict.py` 会覆盖该目录的 `submission.csv`；重跑前请备份已评分 CSV，并确认模型、配置与 CSV 对应。训练时先核对 GPU 空闲显存，避免影响其他任务。训练日志写入 `项目文档/训练记录/`。本项目仅用于竞赛研究，不用于临床诊断。
 
 2026-11-01：`submission4` 使用官方 train 18,513 Study 训练四轮、独立 valid 859 Study 选模；最佳第 4 轮 Study macro AUC **0.80064870**，高于当前 `submission3` 的 0.79779081。其 `submission.csv` 含 1,414 Study / 14,140 行，SHA-256 为 `0469d2934345d44b962e4abd607e34f0d7d585f965a4bc5d12ae344b6c2789c8`；官网成绩由用户反馈为 **74.86**，低于 submission2 的 75.75；详见 2026-11-01 评分记录。
+
+2026-11-02：阶段候选 CSV 位于 `项目文档/训练记录/submission_new/开发候选/D1_D2_epoch7_ensemble_candidate.csv`（1,414 Study / 14,140 行）。它由 D1、D2 两成员等权融合生成，独立 valid Study macro AUROC 0.81249559；不代表原报告三成员最终 78.01 分模型。详见 `项目文档/相关文档/2026-11-02-submission-new-8GB分阶段复现记录.md`。

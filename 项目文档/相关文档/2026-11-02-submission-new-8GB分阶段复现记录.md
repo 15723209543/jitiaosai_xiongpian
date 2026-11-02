@@ -30,3 +30,16 @@ $env:CXR_GPU_MEMORY_FRACTION='0.65'
 ```
 
 以上 batch 8 仍需在正式启动前通过真实多视图单批显存探针；如果超出显存上限则降低批量，并重新估算时间。若已有开发检查点且要续跑第 2 轮，将 `CXR_NEW_STOP_AFTER_EPOCH` 改为 `2`，保留其他关键参数并设置 `CXR_NEW_RESUME=1`。开发候选的 CSV 必须显式指定 `CXR_NEW_CANDIDATE_PATH` 和 `CXR_NEW_OUTPUT`（项目文档内），推理代码会拒绝把候选写成正式 `submission_new/submission.csv`。
+
+## 2026-11-02 实际训练与阶段候选（北京时间）
+
+- D1：官方 train 18,513 Study 训练 7/7 轮，官方 valid 859 Study 的最佳 macro AUROC 0.81182459（第 7 轮）。
+- D2：独立 ImageNet 初始化，按相同划分训练 7/7 轮，最佳 macro AUROC 0.80920734（第 7 轮）。
+- D1 与 D2 的 Study 级十类概率等权平均，在同一 official valid 上的 macro AUROC 为 0.81249559。该数值只作开发期模型选择；未使用 test 标签。
+- 两份开发检查点分别为 `项目文档/训练记录/submission_new/检查点/develop_D1.pth` 和 `develop_D2.pth`，包含优化器与随机流，因体积大且非最终提交权重而保持本地 Git 忽略。
+- 两份 test 推理于 19:37–19:38 完成。阶段融合文件 `项目文档/训练记录/submission_new/开发候选/D1_D2_epoch7_ensemble_candidate.csv` 共 1,414 Study、14,140 行，每 Study 十类概率完整，SHA-256 `33bec0a504658941ba110f0fe2b981aef066e6ce30dc753f5eb65f41f1c4a922`。它是可供官网试分的阶段候选，**不是**报告中 D1/D2/E1 三成员全量训练后的 78.01 分模型；官网分数尚未知。正式 `submission_new/submission.csv` 未创建，已评分 `submission2` 保持不变。
+- 青眼病任务先占用 GPU，明确释放后胸片训练；19:34–19:36 将 GPU 交还青眼病进行短测试，结束后收回。全程未结束对方进程。
+
+## 21:10 收尾
+
+E1 于 20:55 从独立 ImageNet 初始化，按相同官方 train/valid 划分完成第 1/7 轮；valid Study macro AUROC 为 0.75168566，进度检查点保存在 `项目文档/训练记录/submission_new/检查点/develop_E1.pth`。按 D1、D2、E1 等权概率融合，valid AUC 为 0.80882109，低于 D1+D2 等权的 0.81249559；给 E1 5% 或 10% 权重也分别只有 0.81220176、0.81181802。因此不使用首轮 E1 替换阶段候选。E1 尚有 6 轮待续训，不能称为三成员方案完成。训练于 21:10 左右结束，没有继续占用 GPU。
