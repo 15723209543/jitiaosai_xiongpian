@@ -22,6 +22,42 @@ EMA_DECAY = 0.999
 PROGRESS_DIR = ROOT / "项目文档" / "训练记录" / "submission" / "检查点"
 
 
+def loss_name():
+    name = os.environ.get("CXR_NEW_LOSS", "bce").lower()
+    if name not in {"bce", "asl"}:
+        raise ValueError("CXR_NEW_LOSS 只能是 bce 或 asl")
+    return name
+
+
+def initial_member():
+    name = os.environ.get("CXR_NEW_INIT_MEMBER", "").upper()
+    if name not in {"", "D1", "D2"}:
+        raise ValueError("CXR_NEW_INIT_MEMBER 只能是 D1 或 D2")
+    return name or None
+
+
+class AsymmetricLoss(nn.Module):
+    """ICCV 2021 ASL 候选；采用论文作者的负样本裁剪与非对称聚焦。"""
+
+    def __init__(self, gamma_neg=4, gamma_pos=0, clip=0.05, eps=1e-8):
+        super().__init__()
+        self.gamma_neg = gamma_neg
+        self.gamma_pos = gamma_pos
+        self.clip = clip
+        self.eps = eps
+
+    def forward(self, logits, targets):
+        probabilities = torch.sigmoid(logits.float())
+        negatives = (1 - probabilities + self.clip).clamp(max=1)
+        loss = (targets * torch.log(probabilities.clamp_min(self.eps))
+                + (1 - targets) * torch.log(negatives.clamp_min(self.eps)))
+        with torch.no_grad():
+            correct = probabilities * targets + negatives * (1 - targets)
+            gamma = self.gamma_pos * targets + self.gamma_neg * (1 - targets)
+            focus = (1 - correct).clamp_min(0).pow(gamma)
+        return -(loss * focus).mean()
+
+
 def member_recipes():
     """复用参考报告第 18 轮 D1/D2/E1；三个成员分别从 ImageNet 初始化。"""
     return (dict(name="D1", seed=20261021, rho=0.05),
@@ -101,7 +137,10 @@ def set_seed(seed):
 
 
 def progress_path(stage, member):
-    return PROGRESS_DIR / f"{stage}_{member}.pth"
+    suffix = "" if loss_name() == "bce" else "_asl"
+    if initial_member():
+        suffix += f"_from_{initial_member()}"
+    return PROGRESS_DIR / f"{stage}_{member}{suffix}.pth"
 
 
 def cpu_copy(value):
@@ -123,6 +162,7 @@ def save_progress(stage, recipe, epoch, batch_size, groups, model, ema, optimize
     path = progress_path(stage, recipe["name"])
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = dict(format_version=1, stage=stage, recipe=recipe, epoch=epoch,
+                   loss=loss_name(), initial_member=initial_member(),
                    batch_size=batch_size, train_studies=len(groups), image_size=IMAGE_SIZE,
                    model=cpu_copy(model.state_dict()), ema=cpu_copy(ema.state_dict()),
                    optimizer=cpu_copy(optimizer.state_dict()), scaler=scaler.state_dict(),
@@ -142,7 +182,9 @@ def validate_resume_metadata(saved, stage, recipe, batch_size, train_studies):
     expected = (stage, recipe, train_studies, IMAGE_SIZE)
     actual = (saved.get("stage"), saved.get("recipe"),
               saved.get("train_studies"), saved.get("image_size"))
-    if saved.get("format_version") != 1 or actual != expected or saved["epoch"] > EPOCHS:
+    if (saved.get("format_version") != 1 or actual != expected
+            or saved["epoch"] > EPOCHS or saved.get("loss", "bce") != loss_name()
+            or saved.get("initial_member") != initial_member()):
         raise ValueError("续训检查点与当前阶段、成员或数据不匹配")
     previous_batch = saved.get("batch_size")
     if previous_batch != batch_size:
@@ -262,11 +304,27 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
     """自编：一个成员独立初始化并训练；开发期选最佳，最终期固定第 7 轮。"""
     set_seed(recipe["seed"])
     model = create_model(pretrained=True).to(device)
+    source = initial_member()
+    if source:
+        if stage != "develop" or source != recipe["name"]:
+            raise ValueError("部署模型热启动只用于同名成员的独立 valid 开发训练")
+        deployed = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
+        if (deployed.get("architecture") != "efficientnet_v2_s_study_pair"
+                or deployed.get("stage") != "develop_fixed"
+                or deployed.get("image_size") != IMAGE_SIZE
+                or source not in deployed.get("members", {})):
+            raise ValueError("当前正式部署模型不适合作为训练初始权重")
+        model.load_state_dict(deployed["members"][source], strict=True)
+        del deployed
+        print(f"从正式已评分模型的 {source} 成员热启动独立候选；不改动正式模型。", flush=True)
     ema = copy.deepcopy(model).eval()
     optimizer = make_optimizer(model)
     scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
-    weights = positive_weights(torch.as_tensor(np.stack([group["labels"] for group in groups]))).to(device)
-    criterion = nn.BCEWithLogitsLoss(pos_weight=weights)
+    if loss_name() == "asl":
+        criterion = AsymmetricLoss()
+    else:
+        weights = positive_weights(torch.as_tensor(np.stack([group["labels"] for group in groups]))).to(device)
+        criterion = nn.BCEWithLogitsLoss(pos_weight=weights)
     dataset = StudyDataset(groups, train=True, size=IMAGE_SIZE)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=workers,
                         pin_memory=device.type == "cuda", collate_fn=collate_studies)
@@ -329,6 +387,8 @@ def train():
     stage = os.environ.get("CXR_NEW_STAGE", "final").lower()
     if stage not in {"develop", "final"}:
         raise ValueError("CXR_NEW_STAGE 只能是 develop 或 final")
+    objective = loss_name()
+    initial_member()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     batch_size = int(os.environ.get("CXR_NEW_BATCH_SIZE", "24"))
     workers = int(os.environ.get("CXR_NUM_WORKERS", "0"))
@@ -372,7 +432,8 @@ def train():
     recipes = [item for item in member_recipes()
                if selected == "ALL" or item["name"] == selected]
     for recipe in recipes:
-        print(f'开始 {recipe["name"]}: seed={recipe["seed"]}, SAM rho={recipe["rho"]}, '
+        print(f'开始 {recipe["name"]}: loss={objective}, init={initial_member() or "ImageNet"}, '
+              f'seed={recipe["seed"]}, SAM rho={recipe["rho"]}, '
               f'batch={batch_size}, 轮次={EPOCHS}', flush=True)
         state, best_auc, probabilities = train_member(
             recipe, groups, check, device, batch_size, workers, stage)
@@ -393,6 +454,7 @@ def train():
         print("仅完成单成员训练；保留检查点，不写三成员正式模型。", flush=True)
         return
     checkpoint = dict(architecture="efficientnet_v2_s_study_triple", stage="final",
+                      loss=objective, initial_member=initial_member(),
                       image_size=IMAGE_SIZE, epochs=EPOCHS, members=states, gates=list(GATES),
                       pretrained_sha256=PRETRAIN_SHA256,
                       train_studies=len(groups), created_at=datetime.now().isoformat())

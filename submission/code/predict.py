@@ -50,6 +50,12 @@ def load_predictor(device=None):
             or config.get("image_size") != checkpoint.get("image_size")
             or int(checkpoint.get("image_size", 0)) != 384):
         raise ValueError("PTH 与配置不匹配，或成员训练尚未完成")
+    weights = config.get("ensemble_weights")
+    if weights is not None:
+        values = np.asarray(weights, dtype=np.float64)
+        if (values.shape != (len(member_names),) or not np.isfinite(values).all()
+                or (values < 0).any() or abs(float(values.sum()) - 1.0) > 1e-8):
+            raise ValueError("融合权重必须与成员数量一致，非负且总和为 1")
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.deterministic = True
@@ -64,7 +70,7 @@ def load_predictor(device=None):
 
 
 @torch.inference_mode()
-def predict_study(models, images, device):
+def predict_study(models, images, device, weights=None):
     """复用参考报告：Study 内均值 logit→sigmoid；模型间均值概率。"""
     images = images.to(device)
     index = torch.zeros(len(images), device=device, dtype=torch.long)
@@ -72,7 +78,14 @@ def predict_study(models, images, device):
     for model in models:
         logits = pool_study_logits(model(images).float(), index, 1)[0]
         values.append(torch.sigmoid(logits.float()))
-    return mean_member_probabilities(values).cpu().numpy().astype(np.float64)
+    if weights is None:
+        combined = mean_member_probabilities(values)
+    else:
+        factors = torch.as_tensor(weights, dtype=torch.float64, device=device)
+        if factors.shape != (len(values),) or not torch.isfinite(factors).all():
+            raise ValueError("融合权重与模型数量不匹配")
+        combined = (torch.stack([value.double() for value in values]) * factors[:, None]).sum(0)
+    return combined.cpu().numpy().astype(np.float64)
 
 
 def predict(output=OUTPUT_PATH):
@@ -92,7 +105,7 @@ def predict(output=OUTPUT_PATH):
     subjects, studies, probabilities = [], [], []
     progress = Heartbeat("预测 test", len(dataset))
     for images, _, _, _, owners, study_ids in loader:
-        probabilities.append(predict_study(models, images, device))
+        probabilities.append(predict_study(models, images, device, config.get("ensemble_weights")))
         subjects.extend(owners)
         studies.extend(study_ids)
         progress.update(len(studies))

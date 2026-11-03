@@ -51,7 +51,7 @@ def main():
         else:
             # 测试图按正式 predict.py 的 Study 全视图规则计算，保持提交概率一致。
             image, _, _, _, study = dataset[position]
-        probability = predict_study(models, image, device)
+        probability = predict_study(models, image, device, config.get("ensemble_weights"))
         if device.type == "cuda":
             torch.cuda.synchronize()
         if probability.shape != (10,) or not np.isfinite(probability).all():
