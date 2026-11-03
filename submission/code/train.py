@@ -137,17 +137,31 @@ def save_progress(stage, recipe, epoch, batch_size, groups, model, ema, optimize
     print(f"已保存可续训检查点：{path}，已完成 {epoch}/{EPOCHS} 轮", flush=True)
 
 
+def validate_resume_metadata(saved, stage, recipe, batch_size, train_studies):
+    """检查断点身份；显存受限时只允许显式减小批量继续训练。"""
+    expected = (stage, recipe, train_studies, IMAGE_SIZE)
+    actual = (saved.get("stage"), saved.get("recipe"),
+              saved.get("train_studies"), saved.get("image_size"))
+    if saved.get("format_version") != 1 or actual != expected or saved["epoch"] > EPOCHS:
+        raise ValueError("续训检查点与当前阶段、成员或数据不匹配")
+    previous_batch = saved.get("batch_size")
+    if previous_batch != batch_size:
+        if (os.environ.get("CXR_NEW_ALLOW_BATCH_DECREASE") != "1"
+                or not isinstance(previous_batch, int)
+                or batch_size >= previous_batch):
+            raise ValueError("续训批量变化需显式允许，且只可减小批量")
+        print(f"显存受限：续训批量从 {previous_batch} 降至 {batch_size}；"
+              "将增加每轮更新次数，记录为偏离参考配方。", flush=True)
+    return previous_batch
+
+
 def load_progress(stage, recipe, batch_size, groups, model, ema, optimizer, scaler, rng):
     """只加载本机生成的训练检查点；目标总轮数可以从 7 向后增加。"""
     path = progress_path(stage, recipe["name"])
     if os.environ.get("CXR_NEW_RESUME", "0") != "1" or not path.is_file():
         return 0, -1.0, None, None
     saved = torch.load(path, map_location="cpu", weights_only=False)
-    expected = (stage, recipe, batch_size, len(groups), IMAGE_SIZE)
-    actual = (saved.get("stage"), saved.get("recipe"), saved.get("batch_size"),
-              saved.get("train_studies"), saved.get("image_size"))
-    if saved.get("format_version") != 1 or actual != expected or saved["epoch"] > EPOCHS:
-        raise ValueError("续训检查点与当前阶段、成员、批量或数据不匹配")
+    validate_resume_metadata(saved, stage, recipe, batch_size, len(groups))
     model.load_state_dict(saved["model"], strict=True)
     ema.load_state_dict(saved["ema"], strict=True)
     optimizer.load_state_dict(saved["optimizer"])
