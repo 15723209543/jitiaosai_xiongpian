@@ -91,7 +91,8 @@ def apply_mixup(images, labels, study_index, signatures, alpha, rng):
     mixed_images, mixed_labels = images.clone(), labels.clone()
     buckets = {}
     for position, signature in enumerate(signatures):
-        buckets.setdefault(signature, []).append(position)
+        # pin_memory=True 会把 DataLoader 批次中的 tuple 签名转成 list。
+        buckets.setdefault(tuple(signature), []).append(position)
     for positions in buckets.values():
         positions = list(rng.permutation(positions))
         for left, right in zip(positions[::2], positions[1::2]):
