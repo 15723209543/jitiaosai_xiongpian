@@ -2,9 +2,9 @@
 
 ## 当前提交
 
-`submission/` 是唯一正在维护的提交目录，按比赛附录 A 放置 `code/`、`model/`、`pretrain_model/`、`licenses/`、`cost.py`、`submission.csv` 和模型核验表。2026-11-03 官网提交 ID **30612**，用户提供的截图显示得分 **77.71**。CSV 的 SHA-256 为 `f6b63acd3889c956bfd8d9984d91c3fce1ff2f1cad74d5b3ba937aaa3574c769`；评分记录见 `项目文档/相关文档/2026-11-03_官网评分77.71.md`。
+`submission/` 是唯一正在维护的提交目录，按比赛附录 A 放置 `code/`、`model/`、`pretrain_model/`、`licenses/`、`cost.py`、`submission.csv` 和模型核验表。**2026-11-04 新 CSV 尚未获得官网评分**，文件 SHA-256 为 `8912fcfdf7d2c348738d8bb23244363a088e3173e174cb6243d6ae5a4cca2865`。前一版 2026-11-03 官网提交 ID 30612 得分 **77.71**，原 CSV 已归档于 `项目文档/实验归档/历史评分结果/submission_20261103_77_71.csv`。
 
-当前模型为两个独立 EfficientNetV2-S 成员 D1、D2，各用赛方 train 的 18,513 Study 训练 7 轮，在独立 official valid 859 Study 上选最佳 EMA；当前 D1 0.6、D2 0.4 概率融合的 Study macro AUC 为 **0.81278392**，等权基线为 **0.81249559**。`model/model.pt` 含两份部署权重，约 163 MB；加上官方 ImageNet 预训练权重约 250 MB，低于 500 MB。官网分数、独立 valid AUC 与预测概率是不同指标，不可互换。
+当前模型为两个 EfficientNetV2-S 成员：原 D1 权重占 0.6，今天从原 D2 热启动并用 ASL 训练的 D2 最佳权重占 0.4。训练仅使用赛方 train 的 18,513 Study，在独立 official valid 的 859 Study 上比较，Study macro AUC **0.81337946**，较旧正式模型 **0.81278392** 提升。官网成绩与 valid AUC 不等价，不能据此声称官网已经提高。模型和配置哈希见提交目录核验表，今日实验见 `项目文档/训练记录/submission/2026-11-04_ASL三成员评估与新CSV.md`。
 
 ## 后续复现
 
@@ -12,7 +12,7 @@
 
 本地可续训检查点位于 `项目文档/训练记录/submission/检查点/`（Git 忽略）。若继续复现报告的最终阶段，应从 ImageNet 权重独立初始化三个成员，再对赛方 train+valid 全量训练；届时 valid 已参与训练，不能再将其 AUC 当作独立验证指标。隐藏 test 只用于锁定模型后的预测，不用于调参。今日分轮结果见 `项目文档/训练记录/submission/2026-11-03_E1开发训练结果.md`。
 
-直接运行 `submission/code/train.py` 默认从当前已评分 D1 权重热启动 ASL 候选，共训练 **3 轮**，从本次第 1 轮计数；仅用赛方 train 更新权重、独立 valid 选模。默认 batch 2、PyTorch 显存分配上限约 3 GiB，并要求启动前至少 5000 MiB 空闲显存。检查点单独命名且自动续训，不会覆盖 BCE 检查点或正式模型；运行后也不会自动生成正式 CSV。只有相同独立 valid 上的融合 AUC 严格超过 **0.81278392**，才考虑生成候选 CSV。研究依据与自定义参数见 `项目文档/相关文档/2026-11-03_外部代码核查与ASL候选方案.md`。
+直接运行 `submission/code/train.py` 默认从当前已评分 D1 权重热启动 ASL 候选，共训练 **3 轮**，从本次第 1 轮计数；仅用赛方 train 更新权重、独立 valid 选模。默认 batch 2、PyTorch 显存分配上限约 3 GiB，并要求启动前至少 5000 MiB 空闲显存。检查点单独命名且自动续训，不会覆盖 BCE 检查点或正式模型；运行后也不会自动生成正式 CSV。后续候选只有在相同独立 valid 上的融合 AUC 严格超过 **0.81337946**，才考虑晋升。研究依据与自定义参数见 `项目文档/相关文档/2026-11-03_外部代码核查与ASL候选方案.md`。
 
 ## 旧版归档
 

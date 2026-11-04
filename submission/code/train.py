@@ -34,8 +34,8 @@ def initial_member():
     direct_trial = (os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop"
                     and os.environ.get("CXR_NEW_MEMBER", "D1").upper() == "D1")
     name = os.environ.get("CXR_NEW_INIT_MEMBER", "D1" if direct_trial else "").upper()
-    if name not in {"", "D1", "D2"}:
-        raise ValueError("CXR_NEW_INIT_MEMBER 只能是 D1 或 D2")
+    if name not in {"", "D1", "D2", "E1"}:
+        raise ValueError("CXR_NEW_INIT_MEMBER 只能是 D1、D2 或 E1")
     return name or None
 
 
@@ -313,15 +313,28 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
     if source:
         if stage != "develop" or source != recipe["name"]:
             raise ValueError("部署模型热启动只用于同名成员的独立 valid 开发训练")
-        deployed = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
-        if (deployed.get("architecture") != "efficientnet_v2_s_study_pair"
-                or deployed.get("stage") != "develop_fixed"
-                or deployed.get("image_size") != IMAGE_SIZE
-                or source not in deployed.get("members", {})):
-            raise ValueError("当前正式部署模型不适合作为训练初始权重")
-        model.load_state_dict(deployed["members"][source], strict=True)
-        del deployed
-        print(f"从正式已评分模型的 {source} 成员热启动独立候选；不改动正式模型。", flush=True)
+        if source == "E1":
+            path = PROGRESS_DIR / "develop_E1.pth"
+            previous = torch.load(path, map_location="cpu", weights_only=False)
+            if (previous.get("stage") != "develop"
+                    or previous.get("recipe", {}).get("name") != "E1"
+                    or previous.get("image_size") != IMAGE_SIZE
+                    or previous.get("train_studies") != len(groups)
+                    or previous.get("best_state") is None):
+                raise ValueError("现有 E1 独立验证检查点不适合作为训练初始权重")
+            model.load_state_dict(previous["best_state"], strict=True)
+            del previous
+            print("从已有 E1 最佳 EMA 权重热启动独立候选；本次轮次重新计数。", flush=True)
+        else:
+            deployed = torch.load(MODEL_PATH, map_location="cpu", weights_only=True)
+            if (deployed.get("architecture") != "efficientnet_v2_s_study_pair"
+                    or deployed.get("stage") != "develop_fixed"
+                    or deployed.get("image_size") != IMAGE_SIZE
+                    or source not in deployed.get("members", {})):
+                raise ValueError("当前正式部署模型不适合作为训练初始权重")
+            model.load_state_dict(deployed["members"][source], strict=True)
+            del deployed
+            print(f"从正式已评分模型的 {source} 成员热启动独立候选；不改动正式模型。", flush=True)
     ema = copy.deepcopy(model).eval()
     optimizer = make_optimizer(model)
     scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
