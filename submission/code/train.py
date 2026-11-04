@@ -1,4 +1,4 @@
-"""78.01 参考配方的三成员训练；只有本文件写模型，不写提交 CSV。"""
+"""默认点击运行 D1 的独立 ASL 候选；完整三成员复现需显式设置阶段。"""
 
 import copy
 import json
@@ -16,21 +16,24 @@ from model import StudyDataset, collate_studies, create_model, pool_study_logits
 from utils import (CONFIG_PATH, DATA_ROOT, GATES, MODEL_PATH, PRETRAIN_SHA256, ROOT,
                    Heartbeat, group_records, load_records)
 
-EPOCHS = int(os.environ.get("CXR_NEW_EPOCHS", "7"))
+EPOCHS = int(os.environ.get("CXR_NEW_EPOCHS", "3" if os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop" else "7"))
 IMAGE_SIZE = 384
 EMA_DECAY = 0.999
 PROGRESS_DIR = ROOT / "项目文档" / "训练记录" / "submission" / "检查点"
 
 
 def loss_name():
-    name = os.environ.get("CXR_NEW_LOSS", "bce").lower()
+    default = "asl" if os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop" else "bce"
+    name = os.environ.get("CXR_NEW_LOSS", default).lower()
     if name not in {"bce", "asl"}:
         raise ValueError("CXR_NEW_LOSS 只能是 bce 或 asl")
     return name
 
 
 def initial_member():
-    name = os.environ.get("CXR_NEW_INIT_MEMBER", "").upper()
+    direct_trial = (os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop"
+                    and os.environ.get("CXR_NEW_MEMBER", "D1").upper() == "D1")
+    name = os.environ.get("CXR_NEW_INIT_MEMBER", "D1" if direct_trial else "").upper()
     if name not in {"", "D1", "D2"}:
         raise ValueError("CXR_NEW_INIT_MEMBER 只能是 D1 或 D2")
     return name or None
@@ -200,7 +203,8 @@ def validate_resume_metadata(saved, stage, recipe, batch_size, train_studies):
 def load_progress(stage, recipe, batch_size, groups, model, ema, optimizer, scaler, rng):
     """只加载本机生成的训练检查点；目标总轮数可以从 7 向后增加。"""
     path = progress_path(stage, recipe["name"])
-    if os.environ.get("CXR_NEW_RESUME", "0") != "1" or not path.is_file():
+    resume_default = "1" if stage == "develop" else "0"
+    if os.environ.get("CXR_NEW_RESUME", resume_default) != "1" or not path.is_file():
         return 0, -1.0, None, None
     saved = torch.load(path, map_location="cpu", weights_only=False)
     validate_resume_metadata(saved, stage, recipe, batch_size, len(groups))
@@ -301,10 +305,10 @@ def validate(model, loader, device):
 
 
 def train_member(recipe, groups, validation, device, batch_size, workers, stage):
-    """自编：一个成员独立初始化并训练；开发期选最佳，最终期固定第 7 轮。"""
+    """一个成员训练；开发期用独立 valid 选最佳，全量期按指定轮数保存。"""
     set_seed(recipe["seed"])
-    model = create_model(pretrained=True).to(device)
     source = initial_member()
+    model = create_model(pretrained=source is None).to(device)
     if source:
         if stage != "develop" or source != recipe["name"]:
             raise ValueError("部署模型热启动只用于同名成员的独立 valid 开发训练")
@@ -384,36 +388,50 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
 
 def train():
     """自编：最终阶段固定配方并入官方 valid；只有开发阶段使用独立验证。"""
-    stage = os.environ.get("CXR_NEW_STAGE", "final").lower()
+    stage = os.environ.get("CXR_NEW_STAGE", "develop").lower()
     if stage not in {"develop", "final"}:
         raise ValueError("CXR_NEW_STAGE 只能是 develop 或 final")
     objective = loss_name()
     initial_member()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    batch_size = int(os.environ.get("CXR_NEW_BATCH_SIZE", "24"))
-    workers = int(os.environ.get("CXR_NUM_WORKERS", "0"))
+    batch_size = int(os.environ.get("CXR_NEW_BATCH_SIZE", "2"))
+    workers = int(os.environ.get("CXR_NUM_WORKERS", "2"))
     if batch_size < 1 or workers < 0:
         raise ValueError("batch_size 至少 1，num_workers 不能为负")
     if EPOCHS < 1:
         raise ValueError("CXR_NEW_EPOCHS 至少为 1")
+    selected = os.environ.get("CXR_NEW_MEMBER", "D1" if stage == "develop" else "all").upper()
+    if selected not in {"ALL", "D1", "D2", "E1"}:
+        raise ValueError("CXR_NEW_MEMBER 只能是 all、D1、D2 或 E1")
+    if initial_member() and (stage != "develop" or initial_member() != selected):
+        raise ValueError("热启动成员必须与开发阶段训练成员相同")
+    print(f"本次训练：{stage}，成员={selected}，损失={objective}，"
+          f"初始权重={initial_member() or 'ImageNet'}，轮次={EPOCHS}，"
+          f"batch={batch_size}，workers={workers}；检查点可续训。", flush=True)
     torch.set_num_threads(int(os.environ.get("CXR_NUM_THREADS", "4")))
     if device.type == "cuda":
         free, _ = torch.cuda.mem_get_info()
         minimum = int(os.environ.get("CXR_MIN_FREE_GPU_MB", "5000"))
         if minimum < 0 or free < minimum * 1024**2:
             raise RuntimeError(f"空闲显存 {free // 1024**2} MiB，不满足 {minimum} MiB 门槛")
-        fraction = float(os.environ.get("CXR_GPU_MEMORY_FRACTION", "0.5"))
-        if not 0 < fraction <= 1:
+        requested_fraction = float(os.environ.get("CXR_GPU_MEMORY_FRACTION", "0.35"))
+        if not 0 < requested_fraction <= 1:
             raise ValueError("CXR_GPU_MEMORY_FRACTION 必须在 (0,1] 内")
+        total_bytes = torch.cuda.get_device_properties(0).total_memory
+        # 只让 PyTorch 分配最多 3 GiB；为 CUDA 上下文等非分配器显存留余量。
+        fraction = min(requested_fraction, 3072 * 1024**2 / total_bytes)
         torch.cuda.set_per_process_memory_fraction(fraction)
-        total_gb = torch.cuda.get_device_properties(0).total_memory / 1024**3
+        total_gb = total_bytes / 1024**3
         print(f"GPU: {torch.cuda.get_device_name(0)}, 显存={total_gb:.1f}GiB，"
-              f"启动空闲={free // 1024**2} MiB，本进程上限={fraction:.0%}", flush=True)
+              f"启动空闲={free // 1024**2} MiB，PyTorch 分配上限={fraction:.0%}"
+              f"（约 {total_bytes * fraction / 1024**2:.0f} MiB）", flush=True)
         if total_gb < 16 and batch_size >= 24:
             raise RuntimeError("参考 batch=24 需要约 24GiB GPU；本机显存不足。可设 CXR_NEW_BATCH_SIZE=2/4，"
                                "但这将不再是参考报告的精确批量配方。")
     else:
-        print("当前只有 CPU；三个 EfficientNetV2-S + SAM 将非常慢，建议改用 GPU。", flush=True)
+        if os.environ.get("CXR_ALLOW_CPU") != "1":
+            raise RuntimeError("未检测到 CUDA GPU；为避免误在 CPU 上训练，请先选择可用的 GPU 解释器")
+        print("显式允许 CPU 训练；EfficientNetV2-S + SAM 将非常慢。", flush=True)
     training = group_records(load_records(DATA_ROOT / "train.csv", DATA_ROOT / "train"))
     validation = group_records(load_records(DATA_ROOT / "valid.csv", DATA_ROOT / "valid"))
     if stage == "final":
@@ -426,9 +444,6 @@ def train():
         groups, check = training, validation
         print(f"开发检查: train={len(groups)} Study，独立 valid={len(check)} Study。", flush=True)
     states, predictions = {}, []
-    selected = os.environ.get("CXR_NEW_MEMBER", "all").upper()
-    if selected not in {"ALL", "D1", "D2", "E1"}:
-        raise ValueError("CXR_NEW_MEMBER 只能是 all、D1、D2 或 E1")
     recipes = [item for item in member_recipes()
                if selected == "ALL" or item["name"] == selected]
     for recipe in recipes:
@@ -447,7 +462,8 @@ def train():
         from model import mean_member_probabilities
         fused = mean_member_probabilities([torch.from_numpy(item) for item in predictions]).numpy()
         labels = np.stack([group["labels"] for group in validation])
-        print(f"开发期三成员融合 valid Study macro AUROC={macro_auc(labels, fused):.8f}；"
+        scope = "单成员" if len(predictions) == 1 else f"{len(predictions)}成员融合"
+        print(f"开发期{scope} valid Study macro AUROC={macro_auc(labels, fused):.8f}；"
               "未写最终模型/CSV。", flush=True)
         return
     if selected != "ALL":
@@ -458,7 +474,7 @@ def train():
                       image_size=IMAGE_SIZE, epochs=EPOCHS, members=states, gates=list(GATES),
                       pretrained_sha256=PRETRAIN_SHA256,
                       train_studies=len(groups), created_at=datetime.now().isoformat())
-    # 全量训练没有独立 valid；新模型先写候选目录，不能覆盖已获官网 77.70 的双成员部署。
+    # 全量训练没有独立 valid；新模型先写候选目录，不覆盖已获官网 77.71 的双成员部署。
     candidate_dir = PROGRESS_DIR.parent / "候选最终模型"
     candidate_dir.mkdir(parents=True, exist_ok=True)
     candidate_model = candidate_dir / "model.pt"
@@ -470,7 +486,7 @@ def train():
     config_temp.write_text(json.dumps({key: value for key, value in checkpoint.items() if key != "members"},
                                       ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(config_temp, candidate_config)
-    print(f"三成员全量候选已保存: {candidate_model}；现有 77.70 分模型/CSV 未覆盖。", flush=True)
+    print(f"三成员全量候选已保存: {candidate_model}；现有 77.71 分模型/CSV 未覆盖。", flush=True)
 
 
 if __name__ == "__main__":
