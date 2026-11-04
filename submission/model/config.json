@@ -21,9 +21,9 @@
     "D1": 7,
     "D2": "original 7 + ASL 2 (best ASL epoch 1)"
   },
-  "official_score": null,
+  "official_score": 77.63,
   "official_submission_id": null,
-  "candidate_note": "2026-11-04 old D1 0.6 + ASL D2 0.4; independent valid candidate, unscored",
+  "candidate_note": "2026-11-04 old D1 0.6 + ASL D2 0.4; user-reported official score 77.63; submission ID not supplied",
   "pretrained_sha256": "dd5fe13b1d60ec15317ccc8ca158186e134d3366c3dde9cb9a4e301f2dc66c74",
   "gates": [
     0.22646039227644602,
