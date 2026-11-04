@@ -1,10 +1,11 @@
-"""默认点击运行 D1 的独立 ASL 候选；完整三成员复现需显式设置阶段。"""
+"""默认从 D2 检查点续训 22 轮，以固定 D1+D2 独立 valid AUC 选模。"""
 
 import copy
 import json
 import math
 import os
 import random
+import time
 from datetime import datetime
 
 import numpy as np
@@ -16,7 +17,7 @@ from model import StudyDataset, collate_studies, create_model, pool_study_logits
 from utils import (CONFIG_PATH, DATA_ROOT, GATES, MODEL_PATH, PRETRAIN_SHA256, ROOT,
                    Heartbeat, group_records, load_records)
 
-EPOCHS = int(os.environ.get("CXR_NEW_EPOCHS", "3" if os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop" else "7"))
+EPOCHS = int(os.environ.get("CXR_NEW_EPOCHS", "22" if os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop" else "7"))
 IMAGE_SIZE = 384
 EMA_DECAY = 0.999
 PROGRESS_DIR = ROOT / "项目文档" / "训练记录" / "submission" / "检查点"
@@ -31,12 +32,49 @@ def loss_name():
 
 
 def initial_member():
+    selected = os.environ.get("CXR_NEW_MEMBER", "D2").upper()
     direct_trial = (os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop"
-                    and os.environ.get("CXR_NEW_MEMBER", "D1").upper() == "D1")
-    name = os.environ.get("CXR_NEW_INIT_MEMBER", "D1" if direct_trial else "").upper()
+                    and selected in {"D1", "D2"})
+    name = os.environ.get("CXR_NEW_INIT_MEMBER", selected if direct_trial else "").upper()
     if name not in {"", "D1", "D2", "E1"}:
         raise ValueError("CXR_NEW_INIT_MEMBER 只能是 D1、D2 或 E1")
     return name or None
+
+
+def selection_name():
+    selected = os.environ.get("CXR_NEW_MEMBER", "D2").upper()
+    developing = os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop"
+    default = {"D2": "ensemble", "E1": "ensemble3"}.get(selected, "member") if developing else "member"
+    name = os.environ.get("CXR_NEW_SELECTION", default).lower()
+    if name not in {"member", "ensemble", "ensemble3"}:
+        raise ValueError("CXR_NEW_SELECTION 只能是 member、ensemble 或 ensemble3")
+    if (name == "ensemble" and (not developing or selected != "D2")):
+        raise ValueError("固定 D1 融合 AUC 选模仅支持 D2 独立 valid 开发训练")
+    if (name == "ensemble3" and (not developing or selected != "E1")):
+        raise ValueError("固定 D1+D2 融合 AUC 选模仅支持 E1 独立 valid 开发训练")
+    return name
+
+
+def fixed_member_predictions(member, validation):
+    """读取既有独立 valid 概率作为固定融合分支，绝不读取 test 标签。"""
+    path = PROGRESS_DIR / ("develop_D1.pth" if member == "D1"
+                           else "develop_D2_asl_from_D2.pth")
+    saved = torch.load(path, map_location="cpu", weights_only=False)
+    predictions = np.asarray(saved.get("best_predictions"))
+    if (saved.get("stage") != "develop" or saved.get("recipe", {}).get("name") != member
+            or saved.get("image_size") != IMAGE_SIZE
+            or predictions.shape != (len(validation), 10)
+            or not np.isfinite(predictions).all()):
+        raise ValueError(f"固定 {member} 检查点与当前独立 valid 不匹配")
+    return predictions
+
+
+def selection_auc(labels, candidate, fixed):
+    if fixed is None:
+        return macro_auc(labels, candidate)
+    if len(fixed) == 1:
+        return macro_auc(labels, 0.6 * fixed[0] + 0.4 * candidate)
+    return macro_auc(labels, 0.54 * fixed[0] + 0.36 * fixed[1] + 0.10 * candidate)
 
 
 class AsymmetricLoss(nn.Module):
@@ -167,6 +205,7 @@ def save_progress(stage, recipe, epoch, batch_size, groups, model, ema, optimize
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = dict(format_version=1, stage=stage, recipe=recipe, epoch=epoch,
                    loss=loss_name(), initial_member=initial_member(),
+                   selection_mode=selection_name(),
                    batch_size=batch_size, train_studies=len(groups), image_size=IMAGE_SIZE,
                    model=cpu_copy(model.state_dict()), ema=cpu_copy(ema.state_dict()),
                    optimizer=cpu_copy(optimizer.state_dict()), scaler=scaler.state_dict(),
@@ -188,7 +227,8 @@ def validate_resume_metadata(saved, stage, recipe, batch_size, train_studies):
               saved.get("train_studies"), saved.get("image_size"))
     if (saved.get("format_version") != 1 or actual != expected
             or saved["epoch"] > EPOCHS or saved.get("loss", "bce") != loss_name()
-            or saved.get("initial_member") != initial_member()):
+            or saved.get("initial_member") != initial_member()
+            or saved.get("selection_mode", selection_name()) != selection_name()):
         raise ValueError("续训检查点与当前阶段、成员或数据不匹配")
     previous_batch = saved.get("batch_size")
     if previous_batch != batch_size:
@@ -354,11 +394,33 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
     rng = np.random.default_rng(recipe["seed"] + 1010)
     start_epoch, best_auc, best_state, best_predictions = load_progress(
         stage, recipe, batch_size, groups, model, ema, optimizer, scaler, rng)
+    selection = selection_name()
+    fixed_predictions = None
+    if selection == "ensemble":
+        fixed_predictions = (fixed_member_predictions("D1", validation),)
+    elif selection == "ensemble3":
+        fixed_predictions = (fixed_member_predictions("D1", validation),
+                             fixed_member_predictions("D2", validation))
+    valid_labels = np.stack([group["labels"] for group in validation]) if fixed_predictions is not None else None
+    if fixed_predictions is not None and best_predictions is not None:
+        # 旧版检查点以单成员 AUC 保存最佳；续训时改为同一 valid 上的融合 AUC。
+        best_auc = selection_auc(valid_labels, best_predictions, fixed_predictions)
+        print(f"当前续训最佳 {selection} 融合 AUC={best_auc:.8f}", flush=True)
     stop_after = int(os.environ.get("CXR_NEW_STOP_AFTER_EPOCH", "0"))
+    deadline_text = os.environ.get("CXR_NEW_DEADLINE", "")
+    deadline = datetime.fromisoformat(deadline_text) if deadline_text else None
+    if deadline is not None and deadline.tzinfo is None:
+        raise ValueError("CXR_NEW_DEADLINE 必须包含时区，例如 +08:00")
+    last_epoch_seconds = None
     if stop_after and start_epoch >= stop_after and start_epoch < EPOCHS:
         print("当前检查点已经达到本次时间盒轮次；未启动重复训练。", flush=True)
         return None, best_auc, best_predictions
     for epoch in range(start_epoch, EPOCHS):
+        if deadline is not None and (datetime.now(deadline.tzinfo).timestamp()
+                                     + (last_epoch_seconds or 0) + 3600 >= deadline.timestamp()):
+            print("达到预设交付时间边界；已在完整轮次之间结束并保留可续训检查点。", flush=True)
+            return None, best_auc, best_predictions
+        epoch_started = time.monotonic()
         model.train()
         for group in optimizer.param_groups:
             group["lr"] = group["base_lr"] * schedule_factor(epoch)
@@ -378,17 +440,20 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
         message = f'{recipe["name"]} epoch {epoch + 1}/{EPOCHS}: loss={loss_sum/seen:.6f}, 成功更新={steps}'
         if valid_loader is not None:
             auc, probabilities = validate(ema, valid_loader, device)
+            selected_auc = (selection_auc(valid_labels, probabilities, fixed_predictions)
+                            if fixed_predictions is not None else auc)
             previous_best = best_auc
-            improved = auc > previous_best
+            improved = selected_auc > previous_best
             if improved:
-                best_auc = auc
+                best_auc = selected_auc
                 best_state = {key: value.detach().cpu().clone() for key, value in ema.state_dict().items()}
                 best_predictions = probabilities
-            message += (f", valid Study macro AUROC={auc:.8f}, "
+            message += (f", valid 单成员 AUROC={auc:.8f}, 选模 AUROC={selected_auc:.8f}, "
                         f"此前最佳={previous_best:.8f}, {'更新' if improved else '保留'}")
         print(message, flush=True)
         save_progress(stage, recipe, epoch + 1, batch_size, groups, model, ema, optimizer,
                       scaler, best_auc, best_state, best_predictions, rng)
+        last_epoch_seconds = time.monotonic() - epoch_started
         if stop_after and epoch + 1 >= stop_after and epoch + 1 < EPOCHS:
             print("达到本次时间盒轮次；保留检查点，正式三成员模型尚未完成。", flush=True)
             return None, best_auc, best_predictions
@@ -414,7 +479,7 @@ def train():
         raise ValueError("batch_size 至少 1，num_workers 不能为负")
     if EPOCHS < 1:
         raise ValueError("CXR_NEW_EPOCHS 至少为 1")
-    selected = os.environ.get("CXR_NEW_MEMBER", "D1" if stage == "develop" else "all").upper()
+    selected = os.environ.get("CXR_NEW_MEMBER", "D2" if stage == "develop" else "all").upper()
     if selected not in {"ALL", "D1", "D2", "E1"}:
         raise ValueError("CXR_NEW_MEMBER 只能是 all、D1、D2 或 E1")
     if initial_member() and (stage != "develop" or initial_member() != selected):
@@ -428,17 +493,17 @@ def train():
         minimum = int(os.environ.get("CXR_MIN_FREE_GPU_MB", "5000"))
         if minimum < 0 or free < minimum * 1024**2:
             raise RuntimeError(f"空闲显存 {free // 1024**2} MiB，不满足 {minimum} MiB 门槛")
-        requested_fraction = float(os.environ.get("CXR_GPU_MEMORY_FRACTION", "0.35"))
+        requested_fraction = float(os.environ.get("CXR_GPU_MEMORY_FRACTION", "0.18"))
         if not 0 < requested_fraction <= 1:
             raise ValueError("CXR_GPU_MEMORY_FRACTION 必须在 (0,1] 内")
         total_bytes = torch.cuda.get_device_properties(0).total_memory
-        # 只让 PyTorch 分配最多 3 GiB；为 CUDA 上下文等非分配器显存留余量。
-        fraction = min(requested_fraction, 3072 * 1024**2 / total_bytes)
+        # 2 GiB 进程预算内，预留至少 512 MiB 给 CUDA 上下文等非分配器显存。
+        fraction = min(requested_fraction, 1536 * 1024**2 / total_bytes)
         torch.cuda.set_per_process_memory_fraction(fraction)
         total_gb = total_bytes / 1024**3
         print(f"GPU: {torch.cuda.get_device_name(0)}, 显存={total_gb:.1f}GiB，"
               f"启动空闲={free // 1024**2} MiB，PyTorch 分配上限={fraction:.0%}"
-              f"（约 {total_bytes * fraction / 1024**2:.0f} MiB）", flush=True)
+              f"（约 {total_bytes * fraction / 1024**2:.0f} MiB，另预留 512 MiB）", flush=True)
         if total_gb < 16 and batch_size >= 24:
             raise RuntimeError("参考 batch=24 需要约 24GiB GPU；本机显存不足。可设 CXR_NEW_BATCH_SIZE=2/4，"
                                "但这将不再是参考报告的精确批量配方。")
