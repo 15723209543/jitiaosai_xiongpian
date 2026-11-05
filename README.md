@@ -2,9 +2,9 @@
 
 ## 当前提交
 
-`submission/` 是唯一正在维护的提交目录，按比赛附录 A 放置 `code/`、`model/`、`pretrain_model/`、`licenses/`、`cost.py`、`submission.csv` 和模型核验表。2026-11-04 用户报告这份新 CSV 的官网成绩为 **77.63**（提交 ID 未提供），文件 SHA-256 为 `8912fcfdf7d2c348738d8bb23244363a088e3173e174cb6243d6ae5a4cca2865`。前一版 2026-11-03 官网提交 ID 30612 得分 **77.71**，原 CSV 已归档于 `项目文档/实验归档/历史评分结果/submission_20261103_77_71.csv`。
+`submission/` 是唯一正在维护的提交目录，按比赛附录 A 放置 `code/`、`model/`、`pretrain_model/`、`licenses/`、`cost.py`、`submission.csv` 和模型核验表。2026-11-05 用户报告最新三成员 CSV 的官网成绩为 **77.92**（提交 ID 未提供），CSV SHA-256 为 `16787ba8d0ae51fde1f06f33a187ce355eb5890b85f2530617a75615009404f4`。此前 77.63、77.71 分 CSV 均已归档在 `项目文档/实验归档/历史评分结果/`。
 
-当前模型为两个 EfficientNetV2-S 成员：原 D1 权重占 0.6，今天从原 D2 热启动并用 ASL 训练的 D2 最佳权重占 0.4。训练仅使用赛方 train 的 18,513 Study，在独立 official valid 的 859 Study 上比较，Study macro AUC **0.81337946**，较旧正式模型 **0.81278392** 提升。官网成绩比前一版 77.71 低 0.08，说明独立 valid 的小幅提升未转化为官网提升。模型和配置哈希见提交目录核验表，今日实验见 `项目文档/训练记录/submission/2026-11-04_ASL三成员评估与新CSV.md`。
+当前模型为三个 EfficientNetV2-S 成员：D1 0.54、D2 0.36、E1 0.10。训练仅使用赛方 train 的 18,513 Study，在独立 official valid 的 859 Study 上比较，Study macro AUC **0.81464334**，较上一正式模型 **0.81337946** 提升。用户报告官网分数由 77.63 升至 77.92。模型和配置哈希见提交目录核验表，今日训练见 `项目文档/训练记录/submission/2026-11-05_三成员训练与官网77.92.md`。
 
 ## 后续复现
 

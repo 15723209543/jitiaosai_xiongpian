@@ -1,0 +1,41 @@
+{
+  "architecture": "efficientnet_v2_s_study_pair",
+  "stage": "develop_fixed",
+  "image_size": 384,
+  "members": [
+    "D1",
+    "D2"
+  ],
+  "ensemble_weights": [
+    0.6,
+    0.4
+  ],
+  "member_best_auc": {
+    "D1": 0.8118245932701053,
+    "D2": 0.8081883291081559
+  },
+  "valid_study_macro_auc": 0.813379464744,
+  "train_studies": 18513,
+  "valid_studies": 859,
+  "epochs": {
+    "D1": 7,
+    "D2": "original 7 + ASL 2 (best ASL epoch 1)"
+  },
+  "official_score": 77.63,
+  "official_submission_id": null,
+  "candidate_note": "2026-11-04 old D1 0.6 + ASL D2 0.4; user-reported official score 77.63; submission ID not supplied",
+  "pretrained_sha256": "dd5fe13b1d60ec15317ccc8ca158186e134d3366c3dde9cb9a4e301f2dc66c74",
+  "gates": [
+    0.22646039227644602,
+    0.37183054288228345,
+    0.5113893647988637,
+    0.41215046246846515,
+    0.6132239699363708,
+    0.40210094054539997,
+    0.44040076931317645,
+    0.47337210178375244,
+    0.5131354431311289,
+    0.4399155179659525
+  ],
+  "created_at": "2026-11-04T16:03:41+08:00"
+}

@@ -37,16 +37,19 @@ def load_predictor(device=None):
     checkpoint = torch.load(model_path, map_location="cpu", weights_only=True)
     variants = {
         "efficientnet_v2_s_study_pair": ("develop_fixed", ("D1", "D2")),
-        "efficientnet_v2_s_study_triple": ("final", ("D1", "D2", "E1")),
+        "efficientnet_v2_s_study_triple": (("final", "develop_fixed"), ("D1", "D2", "E1")),
     }
     architecture = checkpoint.get("architecture")
     if architecture not in variants:
         raise ValueError("未知的部署模型架构")
     expected_stage, member_names = variants[architecture]
-    if (checkpoint.get("stage") != expected_stage
+    valid_stage = (checkpoint.get("stage") in expected_stage
+                   if isinstance(expected_stage, tuple)
+                   else checkpoint.get("stage") == expected_stage)
+    if (not valid_stage
             or set(checkpoint.get("members", {})) != set(member_names)
             or config.get("architecture") != architecture
-            or config.get("stage") != expected_stage
+            or config.get("stage") != checkpoint.get("stage")
             or config.get("image_size") != checkpoint.get("image_size")
             or int(checkpoint.get("image_size", 0)) != 384):
         raise ValueError("PTH 与配置不匹配，或成员训练尚未完成")
@@ -57,6 +60,12 @@ def load_predictor(device=None):
                 or (values < 0).any() or abs(float(values.sum()) - 1.0) > 1e-8):
             raise ValueError("融合权重必须与成员数量一致，非负且总和为 1")
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    memory_fraction = os.environ.get("CXR_GPU_MEMORY_FRACTION")
+    if device.type == "cuda" and memory_fraction:
+        fraction = float(memory_fraction)
+        if not 0 < fraction <= 1:
+            raise ValueError("CXR_GPU_MEMORY_FRACTION 必须在 (0,1] 内")
+        torch.cuda.set_per_process_memory_fraction(fraction, device=device.index or 0)
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.deterministic = True
     if device.type == "cuda":
