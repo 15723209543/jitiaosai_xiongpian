@@ -118,7 +118,8 @@ def schedule_factor(epoch):
     """复用参考报告 warmup 2、cosine 30 的前七轮，而非 cosine 7。"""
     if epoch < 2:
         return (epoch + 1) / 2
-    return 0.01 + 0.99 * (1 + math.cos(math.pi * (epoch - 2) / 28)) / 2
+    # 30 轮后保持最低学习率，避免余弦曲线回升。
+    return 0.01 + 0.99 * (1 + math.cos(math.pi * (min(epoch, 30) - 2) / 28)) / 2
 
 
 def apply_mixup(images, labels, study_index, signatures, alpha, rng):
@@ -182,7 +183,10 @@ def progress_path(stage, member):
     suffix = "" if loss_name() == "bce" else "_asl"
     if initial_member():
         suffix += f"_from_{initial_member()}"
-    return PROGRESS_DIR / f"{stage}_{member}{suffix}.pth"
+    tag = os.environ.get("CXR_NEW_EXPERIMENT_TAG", "")
+    if tag and (not tag.replace("_", "").isalnum() or len(tag) > 32):
+        raise ValueError("CXR_NEW_EXPERIMENT_TAG 只能包含字母、数字和下划线，长度不超过32")
+    return PROGRESS_DIR / f"{stage}_{member}{suffix}{'_' + tag if tag else ''}.pth"
 
 
 def cpu_copy(value):
@@ -245,7 +249,15 @@ def load_progress(stage, recipe, batch_size, groups, model, ema, optimizer, scal
     """只加载本机生成的训练检查点；目标总轮数可以从 7 向后增加。"""
     path = progress_path(stage, recipe["name"])
     resume_default = "1" if stage == "develop" else "0"
-    if os.environ.get("CXR_NEW_RESUME", resume_default) != "1" or not path.is_file():
+    if os.environ.get("CXR_NEW_RESUME", resume_default) != "1":
+        return 0, -1.0, None, None
+    if not path.is_file() and os.environ.get("CXR_NEW_EXPERIMENT_TAG"):
+        # 新实验第一次从既有检查点续训，后续只读自己的独立检查点。
+        suffix = "" if loss_name() == "bce" else "_asl"
+        if initial_member():
+            suffix += f"_from_{initial_member()}"
+        path = PROGRESS_DIR / f"{stage}_{recipe['name']}{suffix}.pth"
+    if not path.is_file():
         return 0, -1.0, None, None
     saved = torch.load(path, map_location="cpu", weights_only=False)
     validate_resume_metadata(saved, stage, recipe, batch_size, len(groups))
@@ -343,6 +355,21 @@ def validate(model, loader, device):
         progress.update(len(actual))
     result = macro_auc(actual, predicted)
     return result, np.asarray(predicted)
+
+
+def validate_weight_soup(ema, best_state, loader, device):
+    """比较同一训练轨迹的两个 EMA 权重中点；不增加部署模型数量。"""
+    current = {key: value.detach().cpu().clone() for key, value in ema.state_dict().items()}
+    mixed = {}
+    for key, value in current.items():
+        older = best_state[key]
+        mixed[key] = torch.lerp(older, value, 0.5) if value.is_floating_point() else value
+    try:
+        ema.load_state_dict(mixed, strict=True)
+        auc, predictions = validate(ema, loader, device)
+    finally:
+        ema.load_state_dict(current, strict=True)
+    return auc, predictions, mixed
 
 
 def train_member(recipe, groups, validation, device, batch_size, workers, stage):
@@ -448,6 +475,13 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
                 best_auc = selected_auc
                 best_state = {key: value.detach().cpu().clone() for key, value in ema.state_dict().items()}
                 best_predictions = probabilities
+            if os.environ.get("CXR_NEW_WEIGHT_SOUP") == "1" and best_state is not None and previous_best >= 0:
+                soup_auc, soup_probs, soup_state = validate_weight_soup(ema, best_state, valid_loader, device)
+                soup_selected = (selection_auc(valid_labels, soup_probs, fixed_predictions)
+                                 if fixed_predictions is not None else soup_auc)
+                if soup_selected > best_auc:
+                    best_auc, best_state, best_predictions = soup_selected, soup_state, soup_probs
+                    message += f", 权重平均提升至={soup_selected:.8f}"
             message += (f", valid 单成员 AUROC={auc:.8f}, 选模 AUROC={selected_auc:.8f}, "
                         f"此前最佳={previous_best:.8f}, {'更新' if improved else '保留'}")
         print(message, flush=True)

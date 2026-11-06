@@ -16,6 +16,7 @@ from utils import (CONFIG_PATH, DATA_ROOT, MODEL_PATH, OUTPUT_PATH, Heartbeat,
 
 def load_predictor(device=None):
     """加载经过校验的双成员阶段模型或三成员全量模型。"""
+    torch.set_num_threads(int(os.environ.get("CXR_NUM_THREADS", "4")))
     candidate = os.environ.get("CXR_NEW_CANDIDATE_PATH")
     if candidate:
         checkpoint = torch.load(candidate, map_location="cpu", weights_only=False)
