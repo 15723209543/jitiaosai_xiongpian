@@ -1,19 +1,22 @@
 """默认从 D2 检查点续训 22 轮，以固定 D1+D2 独立 valid AUC 选模。"""
 
 import copy
+import hashlib
 import json
 import math
 import os
 import random
 import time
 from datetime import datetime
+from urllib.request import urlretrieve
 
 import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from model import StudyDataset, collate_studies, create_model, pool_study_logits
+from model import (ConvNeXtCandidate, StudyDataset, collate_studies, create_model,
+                   pool_study_logits)
 from utils import (CONFIG_PATH, DATA_ROOT, GATES, MODEL_PATH, PRETRAIN_SHA256, ROOT,
                    Heartbeat, group_records, load_records)
 
@@ -32,6 +35,10 @@ def loss_name():
 
 
 def initial_member():
+    if os.environ.get("CXR_NEW_VALIDATION_MODE", "official") == "patient_fold":
+        if os.environ.get("CXR_NEW_INIT_MEMBER"):
+            raise ValueError("患者折交叉验证必须从公开 ImageNet 权重开始，不能热启动已看过训练集的模型")
+        return None
     selected = os.environ.get("CXR_NEW_MEMBER", "D2").upper()
     direct_trial = (os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop"
                     and selected in {"D1", "D2"})
@@ -42,6 +49,10 @@ def initial_member():
 
 
 def selection_name():
+    if os.environ.get("CXR_NEW_VALIDATION_MODE", "official") == "patient_fold":
+        if os.environ.get("CXR_NEW_SELECTION", "member").lower() != "member":
+            raise ValueError("患者折交叉验证只按该折单成员 AUC 保存；融合在折外预测齐备后评估")
+        return "member"
     selected = os.environ.get("CXR_NEW_MEMBER", "D2").upper()
     developing = os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop"
     default = {"D2": "ensemble", "E1": "ensemble3"}.get(selected, "member") if developing else "member"
@@ -104,6 +115,34 @@ def member_recipes():
     return (dict(name="D1", seed=20261021, rho=0.05),
             dict(name="D2", seed=20261022, rho=0.05),
             dict(name="E1", seed=20261021, rho=0.10))
+
+
+def patient_group_folds(groups, count=3, seed=20261107):
+    """官方 train 内固定患者折；一个患者的所有 Study 始终在同一折。"""
+    if count < 2 or not groups:
+        raise ValueError("患者折数量至少为 2，数据不能为空")
+    by_subject = {}
+    for group in groups:
+        by_subject.setdefault(group["subject"], []).append(group)
+    if len(by_subject) < count:
+        raise ValueError("患者数量小于折数")
+    rng = np.random.default_rng(seed)
+    subjects = list(by_subject)
+    rng.shuffle(subjects)
+    subjects.sort(key=lambda subject: len(by_subject[subject]), reverse=True)
+    bins = [[] for _ in range(count)]
+    sizes = [0] * count
+    for subject in subjects:
+        minimum = min(sizes)
+        options = [index for index, size in enumerate(sizes) if size == minimum]
+        fold = int(rng.choice(options))
+        bins[fold].extend(by_subject[subject])
+        sizes[fold] += len(by_subject[subject])
+    for fold in bins:
+        targets = np.stack([group["labels"] for group in fold])
+        if np.any(targets.sum(0) == 0) or np.any(targets.sum(0) == len(fold)):
+            raise ValueError("患者折缺少某类阳性或阴性，请更换预设种子")
+    return bins
 
 
 def positive_weights(targets):
@@ -203,7 +242,7 @@ def cpu_copy(value):
 
 
 def save_progress(stage, recipe, epoch, batch_size, groups, model, ema, optimizer,
-                  scaler, best_auc, best_state, best_predictions, rng):
+                  scaler, best_auc, best_state, best_predictions, rng, validation=None):
     """每轮原子保存训练与随机流；此文件不是可提交的最终模型。"""
     path = progress_path(stage, recipe["name"])
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -215,6 +254,9 @@ def save_progress(stage, recipe, epoch, batch_size, groups, model, ema, optimize
                    optimizer=cpu_copy(optimizer.state_dict()), scaler=scaler.state_dict(),
                    best_auc=best_auc, best_state=best_state,
                    best_predictions=best_predictions, python_rng=random.getstate(),
+                   validation_mode=os.environ.get("CXR_NEW_VALIDATION_MODE", "official"),
+                   valid_study_ids=([group["study"] for group in validation]
+                                    if validation is not None else None),
                    numpy_rng=np.random.get_state(), torch_rng=torch.get_rng_state(),
                    cuda_rng=torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
                    mixup_rng=copy.deepcopy(rng.bit_generator.state))
@@ -245,13 +287,15 @@ def validate_resume_metadata(saved, stage, recipe, batch_size, train_studies):
     return previous_batch
 
 
-def load_progress(stage, recipe, batch_size, groups, model, ema, optimizer, scaler, rng):
+def load_progress(stage, recipe, batch_size, groups, model, ema, optimizer, scaler, rng,
+                  validation=None):
     """只加载本机生成的训练检查点；目标总轮数可以从 7 向后增加。"""
     path = progress_path(stage, recipe["name"])
     resume_default = "1" if stage == "develop" else "0"
     if os.environ.get("CXR_NEW_RESUME", resume_default) != "1":
         return 0, -1.0, None, None
-    if not path.is_file() and os.environ.get("CXR_NEW_EXPERIMENT_TAG"):
+    if (not path.is_file() and os.environ.get("CXR_NEW_EXPERIMENT_TAG")
+            and os.environ.get("CXR_NEW_VALIDATION_MODE", "official") != "patient_fold"):
         # 新实验第一次从既有检查点续训，后续只读自己的独立检查点。
         suffix = "" if loss_name() == "bce" else "_asl"
         if initial_member():
@@ -261,6 +305,11 @@ def load_progress(stage, recipe, batch_size, groups, model, ema, optimizer, scal
         return 0, -1.0, None, None
     saved = torch.load(path, map_location="cpu", weights_only=False)
     validate_resume_metadata(saved, stage, recipe, batch_size, len(groups))
+    if os.environ.get("CXR_NEW_VALIDATION_MODE", "official") == "patient_fold":
+        expected_ids = [group["study"] for group in validation or []]
+        if (saved.get("validation_mode") != "patient_fold"
+                or saved.get("valid_study_ids") != expected_ids):
+            raise ValueError("患者折断点对应的验证 Study 不一致，拒绝混用")
     model.load_state_dict(saved["model"], strict=True)
     ema.load_state_dict(saved["ema"], strict=True)
     optimizer.load_state_dict(saved["optimizer"])
@@ -347,7 +396,8 @@ def validate(model, loader, device):
     """自编：仅开发阶段在独立 valid 上计算 Study AUC；全量阶段禁止调用。"""
     model.eval()
     actual, predicted = [], []
-    progress = Heartbeat("独立 valid", len(loader.dataset))
+    progress = Heartbeat("患者折 valid" if os.environ.get("CXR_NEW_VALIDATION_MODE") == "patient_fold"
+                         else "独立 valid", len(loader.dataset))
     for images, targets, indices, _, _, _ in loader:
         logits = pool_study_logits(model(images.to(device)), indices.to(device), len(targets))
         actual.extend(targets.numpy())
@@ -420,7 +470,7 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
     best_auc, best_state, best_predictions = -1.0, None, None
     rng = np.random.default_rng(recipe["seed"] + 1010)
     start_epoch, best_auc, best_state, best_predictions = load_progress(
-        stage, recipe, batch_size, groups, model, ema, optimizer, scaler, rng)
+        stage, recipe, batch_size, groups, model, ema, optimizer, scaler, rng, validation)
     selection = selection_name()
     fixed_predictions = None
     if selection == "ensemble":
@@ -486,7 +536,7 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
                         f"此前最佳={previous_best:.8f}, {'更新' if improved else '保留'}")
         print(message, flush=True)
         save_progress(stage, recipe, epoch + 1, batch_size, groups, model, ema, optimizer,
-                      scaler, best_auc, best_state, best_predictions, rng)
+                      scaler, best_auc, best_state, best_predictions, rng, validation)
         last_epoch_seconds = time.monotonic() - epoch_started
         if stop_after and epoch + 1 >= stop_after and epoch + 1 < EPOCHS:
             print("达到本次时间盒轮次；保留检查点，正式三成员模型尚未完成。", flush=True)
@@ -504,6 +554,9 @@ def train():
     stage = os.environ.get("CXR_NEW_STAGE", "develop").lower()
     if stage not in {"develop", "final"}:
         raise ValueError("CXR_NEW_STAGE 只能是 develop 或 final")
+    validation_mode = os.environ.get("CXR_NEW_VALIDATION_MODE", "official")
+    if validation_mode not in {"official", "patient_fold"} or (stage == "final" and validation_mode != "official"):
+        raise ValueError("验证模式只能是 official 或开发期 patient_fold")
     objective = loss_name()
     initial_member()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -531,13 +584,16 @@ def train():
         if not 0 < requested_fraction <= 1:
             raise ValueError("CXR_GPU_MEMORY_FRACTION 必须在 (0,1] 内")
         total_bytes = torch.cuda.get_device_properties(0).total_memory
-        # 2 GiB 进程预算内，预留至少 512 MiB 给 CUDA 上下文等非分配器显存。
-        fraction = min(requested_fraction, 1536 * 1024**2 / total_bytes)
+        # 默认仍保留旧的 2 GiB 预算；仅显式设置时可用空闲 GPU 加速患者折实验。
+        cap_mb = int(os.environ.get("CXR_NEW_MEMORY_CAP_MB", "1536"))
+        if cap_mb < 256 or cap_mb > total_bytes // 1024**2:
+            raise ValueError("CXR_NEW_MEMORY_CAP_MB 超出当前 GPU 范围")
+        fraction = min(requested_fraction, cap_mb * 1024**2 / total_bytes)
         torch.cuda.set_per_process_memory_fraction(fraction)
         total_gb = total_bytes / 1024**3
         print(f"GPU: {torch.cuda.get_device_name(0)}, 显存={total_gb:.1f}GiB，"
               f"启动空闲={free // 1024**2} MiB，PyTorch 分配上限={fraction:.0%}"
-              f"（约 {total_bytes * fraction / 1024**2:.0f} MiB，另预留 512 MiB）", flush=True)
+              f"（约 {total_bytes * fraction / 1024**2:.0f} MiB，另预留 CUDA 上下文开销）", flush=True)
         if total_gb < 16 and batch_size >= 24:
             raise RuntimeError("参考 batch=24 需要约 24GiB GPU；本机显存不足。可设 CXR_NEW_BATCH_SIZE=2/4，"
                                "但这将不再是参考报告的精确批量配方。")
@@ -546,7 +602,24 @@ def train():
             raise RuntimeError("未检测到 CUDA GPU；为避免误在 CPU 上训练，请先选择可用的 GPU 解释器")
         print("显式允许 CPU 训练；EfficientNetV2-S + SAM 将非常慢。", flush=True)
     training = group_records(load_records(DATA_ROOT / "train.csv", DATA_ROOT / "train"))
-    validation = group_records(load_records(DATA_ROOT / "valid.csv", DATA_ROOT / "valid"))
+    validation = (group_records(load_records(DATA_ROOT / "valid.csv", DATA_ROOT / "valid"))
+                  if validation_mode == "official" else None)
+    if validation_mode == "patient_fold":
+        fold_number = int(os.environ.get("CXR_CV_FOLD", "-1"))
+        fold_count = int(os.environ.get("CXR_CV_FOLDS", "3"))
+        fold_seed = int(os.environ.get("CXR_CV_SEED", "20261107"))
+        tag = os.environ.get("CXR_NEW_EXPERIMENT_TAG", "")
+        if (not 0 <= fold_number < fold_count or fold_count < 2
+                or not tag or not tag.startswith(f"cv{fold_count}f{fold_number}_")):
+            raise ValueError("患者折需要 CXR_CV_FOLD、CXR_CV_FOLDS 及 cv<折数>f<编号>_ 开头的独立实验标记")
+        folds = patient_group_folds(training, fold_count, fold_seed)
+        validation = folds[fold_number]
+        training = [group for index, fold in enumerate(folds) if index != fold_number
+                    for group in fold]
+        if {g["subject"] for g in training} & {g["subject"] for g in validation}:
+            raise ValueError("患者折训练与验证存在患者重叠")
+        print(f"患者折 {fold_number + 1}/{fold_count}：训练={len(training)} Study，"
+              f"折外验证={len(validation)} Study，种子={fold_seed}；官方 valid 未参与本次选模。", flush=True)
     if stage == "final":
         overlap = {group["study"] for group in training} & {group["study"] for group in validation}
         if overlap:
@@ -602,5 +675,247 @@ def train():
     print(f"三成员全量候选已保存: {candidate_model}；现有 77.71 分模型/CSV 未覆盖。", flush=True)
 
 
+def train_convnext_candidate():
+    """在现有 Study 级训练流程上续训异构分支，只保存独立候选。"""
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if device.type != "cuda":
+        raise RuntimeError("ConvNeXt 候选训练需要 CUDA")
+    torch.set_num_threads(int(os.environ.get("CXR_NUM_THREADS", "8")))
+    workers = int(os.environ.get("CXR_NUM_WORKERS", "4"))
+    batch_size = int(os.environ.get("CXR_CONVNEXT_BATCH_SIZE", "4"))
+    epochs = int(os.environ.get("CXR_CONVNEXT_EPOCHS", "1"))
+    minimum = int(os.environ.get("CXR_MIN_FREE_GPU_MB", "6500"))
+    fraction = float(os.environ.get("CXR_GPU_MEMORY_FRACTION", "0.85"))
+    free, _ = torch.cuda.mem_get_info()
+    if (workers < 0 or batch_size < 1 or epochs < 1 or minimum < 0
+            or not 0 < fraction <= 1 or free < minimum * 1024**2):
+        raise ValueError("ConvNeXt 参数无效或启动空闲显存不足")
+    torch.cuda.set_per_process_memory_fraction(fraction)
+    print(f"ConvNeXt 候选：空闲显存={free // 1024**2} MiB，"
+          f"batch={batch_size} Study，workers={workers}，轮次={epochs}；正式提交保持原样。", flush=True)
+
+    mode = os.environ.get("CXR_NEW_VALIDATION_MODE", "official")
+    if mode not in {"official", "patient_fold"}:
+        raise ValueError("ConvNeXt 验证模式无效")
+    training = group_records(load_records(DATA_ROOT / "train.csv", DATA_ROOT / "train"))
+    if mode == "patient_fold":
+        fold_number = int(os.environ.get("CXR_CV_FOLD", "-1"))
+        fold_count = int(os.environ.get("CXR_CV_FOLDS", "3"))
+        fold_seed = int(os.environ.get("CXR_CV_SEED", "20261107"))
+        if not 0 <= fold_number < fold_count or fold_count < 2:
+            raise ValueError("患者折编号或折数无效")
+        folds = patient_group_folds(training, fold_count, fold_seed)
+        validation = folds[fold_number]
+        training = [group for index, fold in enumerate(folds) if index != fold_number
+                    for group in fold]
+        print(f"ConvNeXt 患者折 {fold_number + 1}/{fold_count}：训练={len(training)}，"
+              f"折外验证={len(validation)}；官方 valid 不参与。", flush=True)
+    else:
+        validation = group_records(load_records(DATA_ROOT / "valid.csv", DATA_ROOT / "valid"))
+    labels = np.stack([group["labels"] for group in validation])
+    baseline = None
+    baseline_auc = -1.
+    if mode == "official":
+        fixed = [fixed_member_predictions(name, validation) for name in ("D1", "D2")]
+        e1_checkpoint = torch.load(PROGRESS_DIR / "develop_E1_asl_from_E1.pth",
+                                   map_location="cpu", weights_only=False)
+        e1 = np.asarray(e1_checkpoint.get("best_predictions"))
+        if (e1.shape != labels.shape or not np.isfinite(e1).all()):
+            raise ValueError("固定 E1 验证概率与当前验证集不匹配")
+        baseline = .54 * fixed[0] + .36 * fixed[1] + .10 * e1
+        baseline_auc = macro_auc(labels, baseline)
+        if abs(baseline_auc - .8146433421951411) > 1e-9:
+            raise ValueError("正式 77.92 分模型与独立 valid 基线不一致")
+
+    candidate_dir = PROGRESS_DIR.parent / "异构融合候选"
+    candidate_dir.mkdir(parents=True, exist_ok=True)
+    suffix = ("" if mode == "official" else f"_cv{fold_count}f{fold_number}_s{fold_seed}")
+    progress_path = candidate_dir / f"convnext_study_candidate{suffix}.pth"
+    source_path = ROOT / "项目文档/训练记录/submission2/续训候选/candidate_convnext_tiny.pth"
+    model = ConvNeXtCandidate().to(device)
+    fresh_fold = mode == "patient_fold" and not progress_path.is_file()
+    if fresh_fold:
+        public_path = os.environ.get("CXR_CONVNEXT_PRETRAIN", str(candidate_dir / "convnext_tiny-983f1562.pth"))
+        if not os.path.isfile(public_path):
+            os.makedirs(os.path.dirname(os.path.abspath(public_path)), exist_ok=True)
+            temporary_public = public_path + ".download"
+            try:
+                urlretrieve("https://download.pytorch.org/models/convnext_tiny-983f1562.pth",
+                            temporary_public)
+                with open(temporary_public, "rb") as stream:
+                    downloaded = hashlib.file_digest(stream, "sha256").hexdigest()
+                if downloaded != "983f1562536e84ff750a1576fb08e54de751dbf2e17c0d8a4a13704341fdcd3d":
+                    raise ValueError("下载的公开 ConvNeXt 权重 SHA-256 不符")
+                os.replace(temporary_public, public_path)
+            finally:
+                if os.path.exists(temporary_public):
+                    os.unlink(temporary_public)
+        with open(public_path, "rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != "983f1562536e84ff750a1576fb08e54de751dbf2e17c0d8a4a13704341fdcd3d":
+            raise ValueError("公开 ConvNeXt 权重 SHA-256 不符")
+        public = torch.load(public_path, map_location="cpu", weights_only=True)
+        missing, unexpected = model.backbone.load_state_dict(
+            {key: value for key, value in public.items() if not key.startswith("classifier.2.")},
+            strict=False)
+        if (set(missing) != {"classifier.2.1.weight", "classifier.2.1.bias"}
+                or unexpected):
+            raise ValueError("公开 ConvNeXt 权重与当前分类头不匹配")
+        source = {}
+        print("患者折从已核验的公开 ImageNet ConvNeXt 权重初始化；不读取旧候选。", flush=True)
+    else:
+        source = torch.load(progress_path if progress_path.is_file() else source_path,
+                            map_location="cpu", weights_only=False)
+        state = source.get("latest_state", source.get("state_dict"))
+        if source.get("architecture") not in {"convnext_tiny", "convnext_study"} or state is None:
+            raise ValueError("ConvNeXt 来源检查点结构不匹配")
+        if mode == "patient_fold" and (
+                source.get("validation_mode") != mode
+                or source.get("fold_number") != fold_number
+                or source.get("fold_seed") != fold_seed
+                or source.get("valid_study_ids") != [group["study"] for group in validation]):
+            raise ValueError("患者折断点身份不匹配，拒绝混用")
+        model.load_state_dict(state, strict=True)
+    ema = copy.deepcopy(model).eval()
+    if "ema_state" in source:
+        ema.load_state_dict(source["ema_state"], strict=True)
+    optimizer = torch.optim.AdamW([
+        {"params": model.backbone.features.parameters(), "lr": 1e-5 if fresh_fold else 1e-6},
+        {"params": model.backbone.classifier.parameters(), "lr": 3e-4 if fresh_fold else 3e-5},
+    ], weight_decay=1e-4)
+    scaler = torch.amp.GradScaler("cuda")
+    criterion = AsymmetricLoss()
+    start_epoch = int(source.get("completed_epochs", 0))
+    if "optimizer" in source:
+        optimizer.load_state_dict(source["optimizer"])
+        scaler.load_state_dict(source["scaler"])
+    train_loader = DataLoader(StudyDataset(training, train=True, size=IMAGE_SIZE),
+                              batch_size=batch_size, shuffle=True, num_workers=workers,
+                              pin_memory=True, collate_fn=collate_studies)
+    valid_loader = DataLoader(StudyDataset(validation, train=False, size=IMAGE_SIZE),
+                              batch_size=1, shuffle=False, num_workers=workers,
+                              pin_memory=True, collate_fn=collate_studies)
+    best_auc = float(source.get("best_fused_auc", baseline_auc))
+    best_state = source.get("best_state")
+    best_predictions = source.get("best_predictions")
+    _, initial_predictions = validate(ema, valid_loader, device)
+    initial_auc = macro_auc(labels, initial_predictions if baseline is None
+                            else .8 * baseline + .2 * initial_predictions)
+    if initial_auc > best_auc:
+        best_auc = initial_auc
+        best_state = cpu_copy(ema.state_dict())
+        best_predictions = initial_predictions
+    print(f"{'折外单分支' if baseline is None else '正式基线+20%融合'}："
+          f"基线={baseline_auc:.8f}；初始={initial_auc:.8f}。", flush=True)
+
+    for epoch in range(start_epoch, start_epoch + epochs):
+        model.train()
+        total_loss, seen = 0., 0
+        progress = Heartbeat(f"ConvNeXt Study epoch {epoch + 1}", len(training))
+        for images, targets, indices, _, _, _ in train_loader:
+            images = images.to(device, non_blocking=True)
+            targets = targets.to(device, non_blocking=True)
+            indices = indices.to(device, non_blocking=True)
+            optimizer.zero_grad(set_to_none=True)
+            with torch.autocast("cuda"):
+                logits = pool_study_logits(model(images), indices, len(targets))
+                loss = criterion(logits, targets)
+            if not torch.isfinite(loss):
+                raise RuntimeError("ConvNeXt 候选训练损失非有限")
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 5.)
+            old_scale = scaler.get_scale()
+            scaler.step(optimizer)
+            scaler.update()
+            if scaler.get_scale() >= old_scale:
+                ema_update(ema, model)
+            total_loss += float(loss.detach()) * len(targets)
+            seen += len(targets)
+            progress.update(seen, f"loss={total_loss / seen:.5f}")
+        single_auc, predictions = validate(ema, valid_loader, device)
+        fusion_auc = macro_auc(labels, predictions if baseline is None
+                               else .8 * baseline + .2 * predictions)
+        if fusion_auc > best_auc:
+            best_auc = fusion_auc
+            best_state = cpu_copy(ema.state_dict())
+            best_predictions = predictions
+        payload = dict(architecture="convnext_study", completed_epochs=epoch + 1,
+                       latest_state=cpu_copy(model.state_dict()),
+                       ema_state=cpu_copy(ema.state_dict()),
+                       best_state=best_state, best_fused_auc=best_auc,
+                       best_predictions=best_predictions,
+                       valid_study_ids=[group["study"] for group in validation],
+                       validation_mode=mode,
+                       fold_number=fold_number if mode == "patient_fold" else None,
+                       fold_seed=fold_seed if mode == "patient_fold" else None,
+                       optimizer=cpu_copy(optimizer.state_dict()), scaler=scaler.state_dict(),
+                       baseline_auc=baseline_auc, fixed_convnext_weight=.2,
+                       train_studies=len(training), valid_studies=len(validation),
+                       image_size=IMAGE_SIZE)
+        temporary = progress_path.with_suffix(".pth.tmp")
+        torch.save(payload, temporary)
+        os.replace(temporary, progress_path)
+        print(f"ConvNeXt epoch {epoch + 1}: loss={total_loss / seen:.6f}，"
+              f"单分支 AUC={single_auc:.8f}，选模 AUC={fusion_auc:.8f}，"
+              f"历史最佳={best_auc:.8f}；候选={progress_path}", flush=True)
+    print("候选训练结束；正式模型和 CSV 未修改。", flush=True)
+
+
+def compare_patient_fold_fusion():
+    """仅比较同折外预测；任一模型见过该患者则拒绝比较。"""
+    count = int(os.environ.get("CXR_CV_FOLDS", "3"))
+    seed = int(os.environ.get("CXR_CV_SEED", "20261107"))
+    if count != 3:
+        raise ValueError("当前异构融合实验预设为三个患者折")
+    groups = group_records(load_records(DATA_ROOT / "train.csv", DATA_ROOT / "train"))
+    folds = patient_group_folds(groups, count, seed)
+    predictions = {}
+    fold_scores = []
+    candidate_dir = PROGRESS_DIR.parent / "异构融合候选"
+    for index, fold in enumerate(folds):
+        ids = [group["study"] for group in fold]
+        conv_path = candidate_dir / f"convnext_study_candidate_cv{count}f{index}_s{seed}.pth"
+        v2_path = PROGRESS_DIR / f"develop_D1_asl_cv{count}f{index}_D1.pth"
+        conv = torch.load(conv_path, map_location="cpu", weights_only=False)
+        v2 = torch.load(v2_path, map_location="cpu", weights_only=False)
+        if (conv.get("validation_mode") != "patient_fold"
+                or v2.get("validation_mode") != "patient_fold"
+                or conv.get("valid_study_ids") != ids
+                or v2.get("valid_study_ids") != ids
+                or conv.get("train_studies") != len(groups) - len(fold)
+                or v2.get("train_studies") != len(groups) - len(fold)):
+            raise ValueError(f"第 {index} 折检查点的数据身份不一致")
+        conv_p = np.asarray(conv.get("best_predictions"))
+        v2_p = np.asarray(v2.get("best_predictions"))
+        labels = np.stack([group["labels"] for group in fold])
+        if (conv_p.shape != labels.shape or v2_p.shape != labels.shape
+                or not np.isfinite(conv_p).all() or not np.isfinite(v2_p).all()):
+            raise ValueError(f"第 {index} 折预测不完整")
+        for study, target, first, second in zip(ids, labels, v2_p, conv_p):
+            if study in predictions:
+                raise ValueError("Study 在多个折中重复")
+            predictions[study] = (target, first, second)
+        fold_scores.append((macro_auc(labels, v2_p),
+                            macro_auc(labels, .8 * v2_p + .2 * conv_p)))
+    expected = [group["study"] for group in groups]
+    if set(predictions) != set(expected) or len(predictions) != len(expected):
+        raise ValueError("折外预测未覆盖官方 train 的全部 Study")
+    labels = np.stack([predictions[study][0] for study in expected])
+    v2 = np.stack([predictions[study][1] for study in expected])
+    conv = np.stack([predictions[study][2] for study in expected])
+    print(f"患者折外 {len(expected)} Study：V2-S={macro_auc(labels, v2):.8f}，"
+          f"ConvNeXt={macro_auc(labels, conv):.8f}，"
+          f"预设 80/20 融合={macro_auc(labels, .8 * v2 + .2 * conv):.8f}；"
+          f"逐折 V2-S/融合={fold_scores}。", flush=True)
+    print("这是官方 train 内的折外架构对照；不能当作正式 77.92 模型的独立验证分数。", flush=True)
+
+
 if __name__ == "__main__":
-    train()
+    action = os.environ.get("CXR_NEW_ACTION", "").lower()
+    if action == "convnext_candidate":
+        train_convnext_candidate()
+    elif action == "cv_compare":
+        compare_patient_fold_fusion()
+    else:
+        train()

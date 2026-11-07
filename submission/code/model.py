@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 from torch import nn
 from torch.utils.data import Dataset
-from torchvision.models import efficientnet_v2_s
+from torchvision.models import convnext_tiny, efficientnet_v2_s
 from torchvision.transforms import ColorJitter, Compose, Normalize, RandomAffine, ToTensor
 
 from utils import CLASS_NUM, PRETRAIN_PATH, PRETRAIN_SHA256, PRETRAIN_URL, read_image
@@ -47,6 +47,20 @@ def create_model(pretrained=False, dropout=0.2):
     features = model.classifier[-1].in_features
     model.classifier = nn.Sequential(nn.Dropout(dropout), nn.Linear(features, CLASS_NUM))
     return model
+
+
+class ConvNeXtCandidate(nn.Module):
+    """沿用旧候选权重的结构；输入由当前 StudyDataset 统一做 ImageNet 归一化。"""
+
+    def __init__(self, dropout=0.2):
+        super().__init__()
+        self.backbone = convnext_tiny(weights=None)
+        features = self.backbone.classifier[-1].in_features
+        self.backbone.classifier[-1] = nn.Sequential(nn.Dropout(dropout),
+                                                       nn.Linear(features, CLASS_NUM))
+
+    def forward(self, images):
+        return self.backbone(images)
 
 
 def pool_study_logits(logits, study_index, count):

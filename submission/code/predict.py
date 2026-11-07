@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from model import (StudyDataset, collate_studies, create_model,
+from model import (ConvNeXtCandidate, StudyDataset, collate_studies, create_model,
                    mean_member_probabilities, pool_study_logits)
 from utils import (CONFIG_PATH, DATA_ROOT, MODEL_PATH, OUTPUT_PATH, Heartbeat,
                    group_records, load_records, write_submission_csv)
@@ -100,12 +100,25 @@ def predict_study(models, images, device, weights=None):
 
 def predict(output=OUTPUT_PATH):
     """自编：本文件唯一生成正式 submission.csv 的入口。"""
-    if os.environ.get("CXR_NEW_CANDIDATE_PATH") or os.environ.get("CXR_NEW_DEPLOY_MODEL_PATH"):
+    aux_path = os.environ.get("CXR_AUX_CONVNEXT_PATH")
+    if (os.environ.get("CXR_NEW_CANDIDATE_PATH") or os.environ.get("CXR_NEW_DEPLOY_MODEL_PATH")
+            or aux_path):
         candidate_output = os.environ.get("CXR_NEW_OUTPUT")
         if not candidate_output or os.path.abspath(candidate_output) == os.path.abspath(OUTPUT_PATH):
             raise ValueError("候选模型必须指定非正式目录的 CXR_NEW_OUTPUT")
         output = candidate_output
     models, config, device = load_predictor()
+    auxiliary = None
+    if aux_path:
+        checkpoint = torch.load(aux_path, map_location="cpu", weights_only=False)
+        if (checkpoint.get("architecture") != "convnext_study"
+                or checkpoint.get("best_state") is None
+                or checkpoint.get("image_size") != 384
+                or checkpoint.get("valid_studies") != 859):
+            raise ValueError("ConvNeXt 候选检查点不完整或验证集身份不符")
+        auxiliary = ConvNeXtCandidate()
+        auxiliary.load_state_dict(checkpoint["best_state"], strict=True)
+        auxiliary.to(device).eval()
     records = load_records(DATA_ROOT / "test.csv", DATA_ROOT / "test", labeled=False)
     groups = group_records(records)
     dataset = StudyDataset(groups, train=False, size=int(config["image_size"]))
@@ -115,7 +128,13 @@ def predict(output=OUTPUT_PATH):
     subjects, studies, probabilities = [], [], []
     progress = Heartbeat("预测 test", len(dataset))
     for images, _, _, _, owners, study_ids in loader:
-        probabilities.append(predict_study(models, images, device, config.get("ensemble_weights")))
+        original = predict_study(models, images, device, config.get("ensemble_weights"))
+        if auxiliary is not None:
+            with torch.inference_mode():
+                logits = auxiliary(images.to(device)).float().mean(dim=0)
+                extra = torch.sigmoid(logits).cpu().numpy().astype(np.float64)
+            original = .8 * original + .2 * extra
+        probabilities.append(original)
         subjects.extend(owners)
         studies.extend(study_ids)
         progress.update(len(studies))
