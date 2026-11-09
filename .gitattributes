@@ -9,6 +9,7 @@ submission3/submission.csv text eol=lf
 submission2/model/*.json text eol=crlf
 submission3/model/*.json text eol=crlf
 项目文档/实验归档/历史评分结果/submission2_20261030_75_51.csv text eol=lf
+项目文档/实验归档/历史评分结果/*.csv text eol=lf
 submission4/model/*.pth filter=lfs diff=lfs merge=lfs -text
 submission4/pretrain_model/*.pth filter=lfs diff=lfs merge=lfs -text
 submission4/submission.csv text eol=lf

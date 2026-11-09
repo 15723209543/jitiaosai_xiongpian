@@ -729,12 +729,24 @@ def train_convnext_candidate():
 
     candidate_dir = PROGRESS_DIR.parent / "异构融合候选"
     candidate_dir.mkdir(parents=True, exist_ok=True)
-    suffix = ("" if mode == "official" else f"_cv{fold_count}f{fold_number}_s{fold_seed}")
+    initialization = os.environ.get("CXR_CONVNEXT_INIT", "archive").lower()
+    experiment_tag = os.environ.get("CXR_CONVNEXT_EXPERIMENT_TAG", "")
+    if initialization not in {"archive", "imagenet"}:
+        raise ValueError("CXR_CONVNEXT_INIT 只能为 archive 或 imagenet")
+    if experiment_tag and (len(experiment_tag) > 32 or not experiment_tag.replace("_", "").isalnum()):
+        raise ValueError("ConvNeXt 实验标记只能包含字母、数字和下划线，长度不超过32")
+    if mode == "official" and initialization == "imagenet" and not experiment_tag:
+        raise ValueError("全量 ImageNet 实验必须提供独立的 CXR_CONVNEXT_EXPERIMENT_TAG")
+    if mode == "patient_fold" and experiment_tag:
+        raise ValueError("患者折已有独立检查点路径，不需要额外实验标记")
+    suffix = (f"_{experiment_tag}" if mode == "official" and experiment_tag
+              else "" if mode == "official"
+              else f"_cv{fold_count}f{fold_number}_s{fold_seed}")
     progress_path = candidate_dir / f"convnext_study_candidate{suffix}.pth"
     source_path = ROOT / "项目文档/训练记录/submission2/续训候选/candidate_convnext_tiny.pth"
     model = ConvNeXtCandidate().to(device)
-    fresh_fold = mode == "patient_fold" and not progress_path.is_file()
-    if fresh_fold:
+    fresh_public = (mode == "patient_fold" or initialization == "imagenet") and not progress_path.is_file()
+    if fresh_public:
         public_path = os.environ.get("CXR_CONVNEXT_PRETRAIN", str(candidate_dir / "convnext_tiny-983f1562.pth"))
         if not os.path.isfile(public_path):
             os.makedirs(os.path.dirname(os.path.abspath(public_path)), exist_ok=True)
@@ -762,7 +774,7 @@ def train_convnext_candidate():
                 or unexpected):
             raise ValueError("公开 ConvNeXt 权重与当前分类头不匹配")
         source = {}
-        print("患者折从已核验的公开 ImageNet ConvNeXt 权重初始化；不读取旧候选。", flush=True)
+        print("从已核验的公开 ImageNet ConvNeXt 权重初始化；不读取旧候选。", flush=True)
     else:
         source = torch.load(progress_path if progress_path.is_file() else source_path,
                             map_location="cpu", weights_only=False)
@@ -775,13 +787,19 @@ def train_convnext_candidate():
                 or source.get("fold_seed") != fold_seed
                 or source.get("valid_study_ids") != [group["study"] for group in validation]):
             raise ValueError("患者折断点身份不匹配，拒绝混用")
+        if mode == "official" and experiment_tag and (
+                source.get("validation_mode") != mode
+                or source.get("experiment_tag") != experiment_tag
+                or source.get("initialization") != initialization
+                or source.get("valid_study_ids") != [group["study"] for group in validation]):
+            raise ValueError("全量实验断点身份不匹配，拒绝混用")
         model.load_state_dict(state, strict=True)
     ema = copy.deepcopy(model).eval()
     if "ema_state" in source:
         ema.load_state_dict(source["ema_state"], strict=True)
     optimizer = torch.optim.AdamW([
-        {"params": model.backbone.features.parameters(), "lr": 1e-5 if fresh_fold else 1e-6},
-        {"params": model.backbone.classifier.parameters(), "lr": 3e-4 if fresh_fold else 3e-5},
+        {"params": model.backbone.features.parameters(), "lr": 1e-5 if fresh_public else 1e-6},
+        {"params": model.backbone.classifier.parameters(), "lr": 3e-4 if fresh_public else 3e-5},
     ], weight_decay=1e-4)
     scaler = torch.amp.GradScaler("cuda")
     criterion = AsymmetricLoss()
@@ -847,6 +865,8 @@ def train_convnext_candidate():
                        best_predictions=best_predictions,
                        valid_study_ids=[group["study"] for group in validation],
                        validation_mode=mode,
+                       initialization=initialization,
+                       experiment_tag=experiment_tag,
                        fold_number=fold_number if mode == "patient_fold" else None,
                        fold_seed=fold_seed if mode == "patient_fold" else None,
                        optimizer=cpu_copy(optimizer.state_dict()), scaler=scaler.state_dict(),
