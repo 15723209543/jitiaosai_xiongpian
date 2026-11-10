@@ -295,6 +295,7 @@ def load_progress(stage, recipe, batch_size, groups, model, ema, optimizer, scal
     if os.environ.get("CXR_NEW_RESUME", resume_default) != "1":
         return 0, -1.0, None, None
     if (not path.is_file() and os.environ.get("CXR_NEW_EXPERIMENT_TAG")
+            and not os.environ.get("CXR_NEW_SEED_OVERRIDE")
             and os.environ.get("CXR_NEW_VALIDATION_MODE", "official") != "patient_fold"):
         # 新实验第一次从既有检查点续训，后续只读自己的独立检查点。
         suffix = "" if loss_name() == "bce" else "_asl"
@@ -488,13 +489,15 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
     deadline = datetime.fromisoformat(deadline_text) if deadline_text else None
     if deadline is not None and deadline.tzinfo is None:
         raise ValueError("CXR_NEW_DEADLINE 必须包含时区，例如 +08:00")
+    train_until_deadline = os.environ.get("CXR_NEW_TRAIN_UNTIL_DEADLINE", "0") == "1"
     last_epoch_seconds = None
     if stop_after and start_epoch >= stop_after and start_epoch < EPOCHS:
         print("当前检查点已经达到本次时间盒轮次；未启动重复训练。", flush=True)
         return None, best_auc, best_predictions
     for epoch in range(start_epoch, EPOCHS):
+        lead_seconds = 0 if train_until_deadline else (last_epoch_seconds or 0) + 3600
         if deadline is not None and (datetime.now(deadline.tzinfo).timestamp()
-                                     + (last_epoch_seconds or 0) + 3600 >= deadline.timestamp()):
+                                     + lead_seconds >= deadline.timestamp()):
             print("达到预设交付时间边界；已在完整轮次之间结束并保留可续训检查点。", flush=True)
             return None, best_auc, best_predictions
         epoch_started = time.monotonic()
@@ -632,6 +635,16 @@ def train():
     states, predictions = {}, []
     recipes = [item for item in member_recipes()
                if selected == "ALL" or item["name"] == selected]
+    seed_override = os.environ.get("CXR_NEW_SEED_OVERRIDE")
+    if seed_override is not None:
+        if (stage != "develop" or validation_mode != "official"
+                or selected == "ALL" or initial_member()
+                or not os.environ.get("CXR_NEW_EXPERIMENT_TAG")):
+            raise ValueError("新随机种子仅用于独立标记的单成员 ImageNet 开发候选")
+        seed_value = int(seed_override)
+        if not 0 <= seed_value < 2**32:
+            raise ValueError("CXR_NEW_SEED_OVERRIDE 超出随机种子范围")
+        recipes = [dict(item, seed=seed_value) for item in recipes]
     for recipe in recipes:
         print(f'开始 {recipe["name"]}: loss={objective}, init={initial_member() or "ImageNet"}, '
               f'seed={recipe["seed"]}, SAM rho={recipe["rho"]}, '
