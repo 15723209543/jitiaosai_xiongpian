@@ -29,9 +29,17 @@ PROGRESS_DIR = ROOT / "项目文档" / "训练记录" / "submission" / "检查�
 def loss_name():
     default = "asl" if os.environ.get("CXR_NEW_STAGE", "develop").lower() == "develop" else "bce"
     name = os.environ.get("CXR_NEW_LOSS", default).lower()
-    if name not in {"bce", "asl"}:
-        raise ValueError("CXR_NEW_LOSS 只能是 bce 或 asl")
+    if name not in {"bce", "asl", "twoway"}:
+        raise ValueError("CXR_NEW_LOSS 只能是 bce、asl 或 twoway")
     return name
+
+
+def mixup_alpha():
+    """可选 MixUp 强度；默认保持现有已评分训练配方。"""
+    alpha = float(os.environ.get("CXR_NEW_MIXUP_ALPHA", "0.2"))
+    if not math.isfinite(alpha) or not 0 <= alpha <= 1:
+        raise ValueError("CXR_NEW_MIXUP_ALPHA 必须是 [0,1] 内的有限数字")
+    return alpha
 
 
 def initial_member():
@@ -108,6 +116,37 @@ class AsymmetricLoss(nn.Module):
             gamma = self.gamma_pos * targets + self.gamma_neg * (1 - targets)
             focus = (1 - correct).clamp_min(0).pow(gamma)
         return -(loss * focus).mean()
+
+
+class TwoWayLoss(nn.Module):
+    """按 CVPR 2023 的类别/样本双向排序思想实现二值多标签实验损失。"""
+
+    def __init__(self, positive_temperature=4.0, negative_temperature=1.0):
+        super().__init__()
+        self.positive_temperature = positive_temperature
+        self.negative_temperature = negative_temperature
+
+    def forward(self, logits, targets):
+        values = logits.float()
+        positive = targets > 0.5
+        negative = ~positive
+        terms = []
+        for axis in (0, 1):
+            usable = positive.any(dim=axis) & negative.any(dim=axis)
+            if not usable.any():
+                continue
+            hard_positive = torch.logsumexp(
+                (-values / self.positive_temperature).masked_fill(~positive, -1e4), dim=axis
+            ) * self.positive_temperature
+            hard_negative = torch.logsumexp(
+                (values / self.negative_temperature).masked_fill(~negative, -1e4), dim=axis
+            ) * self.negative_temperature
+            terms.append(torch.nn.functional.softplus(
+                hard_positive[usable] + hard_negative[usable]
+            ).mean())
+        if not terms:
+            return torch.nn.functional.binary_cross_entropy_with_logits(values, targets.float())
+        return sum(terms)
 
 
 def member_recipes():
@@ -219,7 +258,7 @@ def set_seed(seed):
 
 
 def progress_path(stage, member):
-    suffix = "" if loss_name() == "bce" else "_asl"
+    suffix = {"bce": "", "asl": "_asl", "twoway": "_twoway"}[loss_name()]
     if initial_member():
         suffix += f"_from_{initial_member()}"
     tag = os.environ.get("CXR_NEW_EXPERIMENT_TAG", "")
@@ -248,6 +287,7 @@ def save_progress(stage, recipe, epoch, batch_size, groups, model, ema, optimize
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = dict(format_version=1, stage=stage, recipe=recipe, epoch=epoch,
                    loss=loss_name(), initial_member=initial_member(),
+                   mixup_alpha=mixup_alpha(),
                    selection_mode=selection_name(),
                    batch_size=batch_size, train_studies=len(groups), image_size=IMAGE_SIZE,
                    model=cpu_copy(model.state_dict()), ema=cpu_copy(ema.state_dict()),
@@ -273,6 +313,7 @@ def validate_resume_metadata(saved, stage, recipe, batch_size, train_studies):
               saved.get("train_studies"), saved.get("image_size"))
     if (saved.get("format_version") != 1 or actual != expected
             or saved["epoch"] > EPOCHS or saved.get("loss", "bce") != loss_name()
+            or saved.get("mixup_alpha", 0.2) != mixup_alpha()
             or saved.get("initial_member") != initial_member()
             or saved.get("selection_mode", selection_name()) != selection_name()):
         raise ValueError("续训检查点与当前阶段、成员或数据不匹配")
@@ -298,7 +339,7 @@ def load_progress(stage, recipe, batch_size, groups, model, ema, optimizer, scal
             and not os.environ.get("CXR_NEW_SEED_OVERRIDE")
             and os.environ.get("CXR_NEW_VALIDATION_MODE", "official") != "patient_fold"):
         # 新实验第一次从既有检查点续训，后续只读自己的独立检查点。
-        suffix = "" if loss_name() == "bce" else "_asl"
+        suffix = {"bce": "", "asl": "_asl", "twoway": "_twoway"}[loss_name()]
         if initial_member():
             suffix += f"_from_{initial_member()}"
         path = PROGRESS_DIR / f"{stage}_{recipe['name']}{suffix}.pth"
@@ -426,6 +467,7 @@ def validate_weight_soup(ema, best_state, loader, device):
 def train_member(recipe, groups, validation, device, batch_size, workers, stage):
     """一个成员训练；开发期用独立 valid 选最佳，全量期按指定轮数保存。"""
     set_seed(recipe["seed"])
+    mixup_strength = mixup_alpha()
     source = initial_member()
     model = create_model(pretrained=source is None).to(device)
     if source:
@@ -458,6 +500,8 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
     scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
     if loss_name() == "asl":
         criterion = AsymmetricLoss()
+    elif loss_name() == "twoway":
+        criterion = TwoWayLoss()
     else:
         weights = positive_weights(torch.as_tensor(np.stack([group["labels"] for group in groups]))).to(device)
         criterion = nn.BCEWithLogitsLoss(pos_weight=weights)
@@ -507,7 +551,7 @@ def train_member(recipe, groups, validation, device, batch_size, workers, stage)
         progress = Heartbeat(f'{recipe["name"]} epoch {epoch + 1}/{EPOCHS}', len(dataset))
         seen, loss_sum, steps = 0, 0.0, 0
         for images, targets, indices, signatures, _, _ in loader:
-            images, targets = apply_mixup(images, targets, indices, signatures, 0.2, rng)
+            images, targets = apply_mixup(images, targets, indices, signatures, mixup_strength, rng)
             images = images.to(device, non_blocking=True)
             targets = targets.to(device, non_blocking=True)
             indices = indices.to(device, non_blocking=True)
@@ -562,6 +606,9 @@ def train():
         raise ValueError("验证模式只能是 official 或开发期 patient_fold")
     objective = loss_name()
     initial_member()
+    mixup_strength = mixup_alpha()
+    if objective == "twoway" and mixup_strength != 0:
+        raise ValueError("Two-Way Loss 需要二值标签；本次实验请设置 CXR_NEW_MIXUP_ALPHA=0")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     batch_size = int(os.environ.get("CXR_NEW_BATCH_SIZE", "2"))
     workers = int(os.environ.get("CXR_NUM_WORKERS", "2"))
@@ -576,7 +623,7 @@ def train():
         raise ValueError("热启动成员必须与开发阶段训练成员相同")
     print(f"本次训练：{stage}，成员={selected}，损失={objective}，"
           f"初始权重={initial_member() or 'ImageNet'}，轮次={EPOCHS}，"
-          f"batch={batch_size}，workers={workers}；检查点可续训。", flush=True)
+          f"batch={batch_size}，workers={workers}，MixUp alpha={mixup_strength:g}；检查点可续训。", flush=True)
     torch.set_num_threads(int(os.environ.get("CXR_NUM_THREADS", "4")))
     if device.type == "cuda":
         free, _ = torch.cuda.mem_get_info()
