@@ -4,6 +4,8 @@
 # 旧模型完整 ZIP 存放在 GitHub Release；本地副本不进入 Git
 /三个不用的模型.zip
 /五模型归档.zip
+/five_model_archive_*.zip
+/final_submission_*.zip
 
 # 本地 IDE 配置
 /.idea/

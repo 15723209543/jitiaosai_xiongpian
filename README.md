@@ -1,8 +1,14 @@
 # 2026 胸片多标签分类竞赛
 
-## 当前正式提交：官网 77.93 分
+## 决赛提交归档
 
-`submission/submission.csv` 已恢复为 2026-11-07 用户报告官网 **77.93** 分的 CSV，SHA-256 为 `5461376698005aa058323bfcc9d29f87471b739fdbcba4e19da1d938f6c6b1cd`。`submission/model/` 保留此前三成员模型；配置中 `77.92` 与独立 official valid 的 859 Study macro AUC **0.81464334** 是旧模型记录，不能当成 77.93 分 CSV 的新验证结果。
+用户反馈最终提交成绩 **77.95 分**，获省二等奖并进入决赛。最终提交材料和五模型历史归档分别存放在 [最终提交 Release](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/final-submission-v1.25.1) 和 [五模型归档 Release](https://github.com/15723209543/jitiaosai_xiongpian/releases/tag/five-model-archive-v1.25.1)，不存入 Git 仓库。公开归档已匿名化外层文件名及最终材料中的内部目录、日志路径和元数据；模型与 CSV 内容未更改。
+
+仓库内 `submission/` 仍是较早的 77.93 分本地快照，且不含完整模型权重；需要复现最终 77.95 分提交时，应下载最终提交 Release 的 ZIP，不能把仓库中的该目录当作最终提交包。
+
+## 仓库内旧版快照：官网 77.93 分
+
+`submission/submission.csv` 已恢复为 2026-11-07 用户报告官网 **77.93** 分的 CSV，SHA-256 为 `5461376698005aa058323bfcc9d29f87471b739fdbcba4e19da1d938f6c6b1cd`。仓库内 `submission/model/` 仅保留旧配置，不包含完整三成员模型权重；配置中 `77.92` 与独立 official valid 的 859 Study macro AUC **0.81464334** 是旧模型记录，不能当成 77.93 分 CSV 的新验证结果。
 
 2026-11-09 异构 ConvNeXt 替换 E1 的候选虽然在独立 valid 上达到 **0.81795832**，用户报告官网得分 **77.91**。该 CSV 已归档至 `项目文档/实验归档/历史评分结果/submission_20261109_77_91.csv`，正式路径保留 77.93 分 CSV。训练和患者折外对照见 `项目文档/相关文档/2026-11-07_CCF-A异构融合与患者折验证.md`。
 
