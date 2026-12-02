@@ -1,0 +1,28 @@
+{
+  "backbone": "torchvision.models.mobilenet_v3_small",
+  "pretrained_weights": "MobileNet_V3_Small_Weights.IMAGENET1K_V1",
+  "img_size": 224,
+  "epochs": 3,
+  "batch_size": 64,
+  "lr": 0.0006,
+  "weight_decay": 0.0001,
+  "max_train_images": 15000,
+  "actual_train_images": 15001,
+  "actual_train_studies": 9585,
+  "valid_images": 2568,
+  "valid_studies": 1559,
+  "seed": 2026,
+  "pos_weight": [
+    3.2980716228485107,
+    2.6786062717437744,
+    2.693680763244629,
+    1.8852155208587646,
+    2.6531341075897217,
+    2.0911362171173096,
+    1.9573553800582886,
+    1.663206696510315,
+    1.6240344047546387,
+    1.734594702720642
+  ],
+  "best_gate": 0.37
+}

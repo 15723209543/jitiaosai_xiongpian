@@ -1,0 +1,29 @@
+{
+  "competition_stage": "national_finals_2model_fast",
+  "architecture": "efficientnet_v2_s_study_pair",
+  "stage": "develop_fixed",
+  "image_size": 384,
+  "precision": "FP16",
+  "inference_optimization": "Conv2d+BN eval folding + FP16 + channels_last",
+  "study_agg": "logit_mean_then_sigmoid",
+  "members": [
+    "D1",
+    "D2"
+  ],
+  "ensemble_weights": [
+    0.5555555555555556,
+    0.4444444444444444
+  ],
+  "gate_threshold": 0.5,
+  "member_epoch": {
+    "D1": 7,
+    "D2": 23
+  },
+  "train_studies": 18513,
+  "valid_studies": 859,
+  "pretrained_backbone": "torchvision.models.efficientnet_v2_s (IMAGENET1K_V1)",
+  "pretrained_sha256": "dd5fe13b1d60ec15317ccc8ca158186e134d3366c3dde9cb9a4e301f2dc66c74",
+  "note": "由省赛三成员(D1/D2/E1=0.50/0.40/0.10)裁剪去掉权重仅占10%的E1，保留核心双成员D1/D2并归一化权重为5/9与4/9（约0.5556/0.4444），配合Conv+BN无损折叠+FP16+channels_last加速，确保满足国赛T4单Study<=100ms与<=500MB双红线。",
+  "created_at": "2026-11-05T18:36:48+08:00",
+  "adapted_for_finals_at": "2026-12-01T04:20:00+08:00"
+}

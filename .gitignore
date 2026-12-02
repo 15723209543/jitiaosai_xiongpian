@@ -1,11 +1,17 @@
 # 主办方数据集（禁止上传）
 /cxr_first/
+/人工智能_决赛/
+/省赛文件/cxr_first/
 
-# 旧模型完整 ZIP 存放在 GitHub Release；本地副本不进入 Git
+# 提交压缩包与历史归档 ZIP（不进入 Git 树）
+*.zip
+/官网提交压缩包/
+/上传官网压缩包/
 /三个不用的模型.zip
 /五模型归档.zip
 /five_model_archive_*.zip
 /final_submission_*.zip
+**/work_dirs/
 
 # 本地 IDE 配置
 /.idea/

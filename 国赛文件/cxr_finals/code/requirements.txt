@@ -1,0 +1,11 @@
+# 官方国赛锁定环境：Python 3.12 / CUDA 12.8 / cuDNN 9 / PyTorch 2.10.0
+# 容器镜像：crpi-4leqgt7v1jo7rycf.cn-beijing.personal.cr.aliyuncs.com/coder02026/compete:3.0
+# 注：推理与训练所需的全部依赖均已内置于官方镜像 compete:3.0 中：
+#   - torch==2.10.0 (CUDA 12.8)
+#   - torchvision==0.25.0+cu128
+#   - opencv-python-headless==4.10.0.84
+#   - numpy==1.26.4
+#   - pandas==2.2.3
+#   - pillow==10.4.0
+#   - scikit-learn==1.5.2
+# 为避免评测阶段 pip install 触发重复下载、PEP 668 冲突或覆盖镜像内置 CUDA/cv2 库，此处不声明额外第三方包。

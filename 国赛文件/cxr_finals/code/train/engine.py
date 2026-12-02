@@ -1,0 +1,539 @@
+"""国赛训练引擎：支持 SAM + 精确梯度累积、AMP AdamW、EMA、Study MixUp、断点续训与双格式日志。"""
+
+import copy
+import csv
+import json
+import math
+import os
+import random
+import time
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.utils.data import DataLoader
+
+from utils.data import Heartbeat, StudyDataset, collate_studies
+from train.losses import build_criterion
+from utils.metrics import evaluate_finals_metrics, search_best_gate
+from model import BACKBONE_SPECS, create_model, pool_study_logits
+
+
+def set_seed(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def cpu_copy(obj):
+    if isinstance(obj, torch.Tensor):
+        return obj.detach().cpu().clone()
+    if isinstance(obj, dict):
+        return {k: cpu_copy(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [cpu_copy(v) for v in obj]
+    if isinstance(obj, tuple):
+        return tuple(cpu_copy(v) for v in obj)
+    return copy.deepcopy(obj)
+
+
+def make_optimizer(model, head_lr, backbone_lr, weight_decay):
+    groups = {}
+    for name, param in model.named_parameters():
+        if not param.requires_grad:
+            continue
+        is_head = (
+            name.startswith("classifier.")
+            or name.startswith("head.")
+            or ".classifier." in name
+        )
+        decay = param.ndim >= 2 and not name.endswith(".bias")
+        groups.setdefault((is_head, decay), []).append(param)
+    return torch.optim.AdamW([
+        {
+            "params": params,
+            "lr": head_lr if is_head else backbone_lr,
+            "base_lr": head_lr if is_head else backbone_lr,
+            "weight_decay": weight_decay if decay else 0.0,
+        }
+        for (is_head, decay), params in groups.items()
+    ])
+
+
+def lr_schedule_factor(epoch, total_epochs, warmup_epochs=2, min_ratio=0.01):
+    if warmup_epochs > 0 and epoch < warmup_epochs:
+        return float(epoch + 1) / float(warmup_epochs)
+    span = max(total_epochs - warmup_epochs, 1)
+    progress = min(max(epoch - warmup_epochs, 0), span) / float(span)
+    return min_ratio + (1.0 - min_ratio) * 0.5 * (1.0 + math.cos(math.pi * progress))
+
+
+def ema_update(ema, model, decay):
+    with torch.no_grad():
+        for old, new in zip(ema.parameters(), model.parameters()):
+            old.lerp_(new, 1.0 - decay)
+        for old, new in zip(ema.buffers(), model.buffers()):
+            old.copy_(new)
+
+
+def apply_study_mixup(images, labels, study_index, signatures, alpha, rng):
+    """仅配对视图签名一致的 Study 做 MixUp，保证 Study 级多视图语义对齐。"""
+    if alpha <= 0:
+        return images, labels
+    src_img, src_lbl = images.clone(), labels.clone()
+    out_img, out_lbl = images.clone(), labels.clone()
+    buckets = {}
+    for pos, sig in enumerate(signatures):
+        buckets.setdefault(tuple(sig), []).append(pos)
+    for positions in buckets.values():
+        perm = list(rng.permutation(positions))
+        for left, right in zip(perm[::2], perm[1::2]):
+            l_idx = (study_index == left).nonzero(as_tuple=True)[0]
+            r_idx = (study_index == right).nonzero(as_tuple=True)[0]
+            if len(l_idx) != len(r_idx):
+                continue
+            lam = float(rng.beta(alpha, alpha))
+            out_img[l_idx] = lam * src_img[l_idx] + (1.0 - lam) * src_img[r_idx]
+            out_img[r_idx] = lam * src_img[r_idx] + (1.0 - lam) * src_img[l_idx]
+            out_lbl[left] = lam * src_lbl[left] + (1.0 - lam) * src_lbl[right]
+            out_lbl[right] = lam * src_lbl[right] + (1.0 - lam) * src_lbl[left]
+    return out_img, out_lbl
+
+
+def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
+                      sam_rho, ema_decay, device):
+    """执行一个宏观优化步（支持 grad_accum >= 1 与 SAM / 普通 AMP AdamW）。"""
+    use_amp = device.type == "cuda"
+    n_micro = len(micro_batches)
+    optimizer.zero_grad(set_to_none=True)
+
+    if sam_rho <= 0:
+        loss_total, n_studies = 0.0, 0
+        for imgs_cpu, lbls_cpu, idxs_cpu in micro_batches:
+            imgs = imgs_cpu.to(device, non_blocking=True)
+            lbls = lbls_cpu.to(device, non_blocking=True)
+            idxs = idxs_cpu.to(device, non_blocking=True)
+            with torch.autocast(device_type=device.type, enabled=use_amp):
+                loss = criterion(pool_study_logits(model(imgs), idxs, len(lbls)), lbls)
+            scaler.scale(loss / n_micro).backward()
+            loss_total += float(loss.detach()) * len(lbls)
+            n_studies += len(lbls)
+        scaler.unscale_(optimizer)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+        old_scale = scaler.get_scale()
+        scaler.step(optimizer)
+        scaler.update()
+        updated = scaler.get_scale() >= old_scale
+        if updated:
+            ema_update(ema, model, ema_decay)
+        return loss_total, n_studies, updated
+
+    # SAM 第一遍：跨所有微批累计梯度并保留干净 BN 统计量
+    first_loss_total, n_studies = 0.0, 0
+    for imgs_cpu, lbls_cpu, idxs_cpu in micro_batches:
+        imgs = imgs_cpu.to(device, non_blocking=True)
+        lbls = lbls_cpu.to(device, non_blocking=True)
+        idxs = idxs_cpu.to(device, non_blocking=True)
+        with torch.autocast(device_type=device.type, enabled=use_amp):
+            loss = criterion(pool_study_logits(model(imgs), idxs, len(lbls)), lbls)
+        scaler.scale(loss / n_micro).backward()
+        first_loss_total += float(loss.detach()) * len(lbls)
+        n_studies += len(lbls)
+
+    params = [p for p in model.parameters() if p.grad is not None]
+    grad_norm = torch.linalg.vector_norm(torch.stack([p.grad.detach().float().norm() for p in params]))
+    if not torch.isfinite(grad_norm):
+        optimizer.zero_grad(set_to_none=True)
+        scaler.update(new_scale=scaler.get_scale() / 2.0)
+        return first_loss_total, n_studies, False
+
+    deltas = []
+    with torch.no_grad():
+        scale = sam_rho / grad_norm.clamp_min(1e-12)
+        for p in params:
+            delta = p.grad * scale
+            p.add_(delta)
+            deltas.append(delta)
+
+    bn_snapshot = [
+        (buf, buf.clone())
+        for name, buf in model.named_buffers()
+        if "running_" in name or "num_batches_tracked" in name
+    ]
+    optimizer.zero_grad(set_to_none=True)
+    second_loss_total = 0.0
+    try:
+        for imgs_cpu, lbls_cpu, idxs_cpu in micro_batches:
+            imgs = imgs_cpu.to(device, non_blocking=True)
+            lbls = lbls_cpu.to(device, non_blocking=True)
+            idxs = idxs_cpu.to(device, non_blocking=True)
+            with torch.autocast(device_type=device.type, enabled=use_amp):
+                loss = criterion(pool_study_logits(model(imgs), idxs, len(lbls)), lbls)
+            scaler.scale(loss / n_micro).backward()
+            second_loss_total += float(loss.detach()) * len(lbls)
+    finally:
+        with torch.no_grad():
+            for p, delta in zip(params, deltas):
+                p.sub_(delta)
+            for buf, orig in bn_snapshot:
+                buf.copy_(orig)
+
+    scaler.unscale_(optimizer)
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+    old_scale = scaler.get_scale()
+    scaler.step(optimizer)
+    scaler.update()
+    updated = scaler.get_scale() >= old_scale
+    if updated:
+        ema_update(ema, model, ema_decay)
+    return second_loss_total, n_studies, updated
+
+
+@torch.inference_mode()
+def evaluate_model(model, loader, device, use_fp16=True):
+    """在隔离验证集上评估单模型，返回 (国赛指标字典, logits, probs, labels)。"""
+    model.eval()
+    all_targets, all_logits, all_probs = [], [], []
+    amp_on = bool(use_fp16 and device.type == "cuda")
+    hb = Heartbeat("验证集评估", len(loader.dataset))
+    for images, targets, indices, _, _, _ in loader:
+        with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp_on):
+            raw_logits = model(images.to(device, non_blocking=True))
+        pooled = pool_study_logits(raw_logits.float(), indices.to(device, non_blocking=True), len(targets))
+        probs = torch.sigmoid(pooled)
+        all_targets.append(targets.numpy())
+        all_logits.append(pooled.cpu().numpy())
+        all_probs.append(probs.cpu().numpy())
+        hb.update(sum(len(x) for x in all_targets))
+
+    y_true = np.concatenate(all_targets, axis=0)
+    y_logits = np.concatenate(all_logits, axis=0)
+    y_prob = np.concatenate(all_probs, axis=0)
+    metrics = evaluate_finals_metrics(y_true, y_prob, gate=0.5)
+    best_gate, best_f1 = search_best_gate(y_true, y_prob)
+    metrics["best_gate"] = best_gate
+    metrics["best_weighted_f1"] = best_f1
+    return metrics, y_logits, y_prob, y_true
+
+
+def _write_metrics_csv(path, history):
+    if not history:
+        return
+    fields = list(history[0].keys())
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(history)
+
+
+def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
+               pretrain_dir=None, pretrain_path=None, resume=False):
+    """严格训练单个隔离折子模型（自动校验零 Study / 零患者泄漏，按官方主指标保存最优权重）。"""
+    train_subjects = {g["subject"] for g in train_groups}
+    val_subjects = {g["subject"] for g in val_groups}
+    train_studies = {g["study"] for g in train_groups}
+    val_studies = {g["study"] for g in val_groups}
+    if train_studies & val_studies:
+        raise ValueError("违规拦截：训练集与验证集存在重复 Study_id！")
+    if cfg.get("mode", "patient_kfold") == "patient_kfold" and (train_subjects & val_subjects):
+        raise ValueError("违规拦截：患者分组交叉验证中训练集与验证集存在重复 Subject_id！")
+
+    if cfg.get("num_threads"):
+        torch.set_num_threads(int(cfg["num_threads"]))
+
+    arch = str(cfg["arch"]).lower()
+    epochs = int(cfg["epochs"])
+    batch_size = int(cfg["batch_size"])
+    grad_accum = max(1, int(cfg.get("grad_accum", 1)))
+    image_size = int(cfg.get("image_size", 384))
+    fold_seed = int(cfg.get("seed", 20261201)) + fold_id * 101
+    freeze_until = int(cfg.get("freeze_until", 0) or 0)
+    init_model_pt = cfg.get("init_model_pt")
+    init_member = cfg.get("init_member")
+
+    set_seed(fold_seed)
+    mixup_rng = np.random.default_rng(fold_seed + 1010)
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    run_name = cfg.get("run_name", "").strip()
+    tag = f"{run_name}_fold{fold_id}_{arch}" if run_name else f"fold{fold_id}_{arch}"
+    resume_path = out_dir / f"{tag}_resume.pth"
+    best_path = out_dir / f"{tag}_best.pth"
+    log_path = out_dir / f"{tag}_train_log.json"
+    csv_path = out_dir / f"{tag}_metrics.csv"
+
+    if init_model_pt:
+        model, pretrain_sha256 = create_model(
+            arch=arch,
+            pretrained=False,
+            dropout=float(cfg.get("dropout", 0.2)),
+            pretrain_dir=pretrain_dir,
+            pretrain_path=pretrain_path,
+        )
+        init_ckpt = torch.load(str(init_model_pt), map_location="cpu", weights_only=False)
+        if "members" in init_ckpt:
+            mem_key = init_member or next(iter(init_ckpt["members"].keys()))
+            init_state = init_ckpt["members"][mem_key]
+            print(f"[init] 从部署包 {init_model_pt} 加载成员 {mem_key!r} 继续训练", flush=True)
+        elif "best_state" in init_ckpt:
+            init_state = init_ckpt["best_state"]
+            print(f"[init] 从检查点 {init_model_pt} 加载 best_state 继续训练", flush=True)
+        else:
+            init_state = init_ckpt
+            print(f"[init] 从权重字典 {init_model_pt} 加载继续训练", flush=True)
+        model.load_state_dict(init_state, strict=True)
+    else:
+        model, pretrain_sha256 = create_model(
+            arch=arch,
+            pretrained=True,
+            dropout=float(cfg.get("dropout", 0.2)),
+            pretrain_dir=pretrain_dir,
+            pretrain_path=pretrain_path,
+        )
+
+    if freeze_until > 0 and hasattr(model, "features"):
+        for idx in range(min(freeze_until, len(model.features))):
+            for p in model.features[idx].parameters():
+                p.requires_grad = False
+        n_trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        print(f"[freeze] 冻结 features[:{freeze_until}], 可训练参数 {n_trainable / 1e6:.2f}M", flush=True)
+
+    model = model.to(device)
+    ema = copy.deepcopy(model).eval()
+    optimizer = make_optimizer(
+        model,
+        head_lr=float(cfg.get("head_lr", 5e-4)),
+        backbone_lr=float(cfg.get("backbone_lr", 1e-4)),
+        weight_decay=float(cfg.get("weight_decay", 1e-4)),
+    )
+    scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
+    criterion = build_criterion(cfg, train_groups, device)
+
+    num_workers = int(cfg.get("num_workers", 4))
+    train_loader = DataLoader(
+        StudyDataset(
+            train_groups,
+            train=True,
+            size=image_size,
+            max_train_views=int(cfg.get("max_train_views", 2)),
+            random_erasing_p=float(cfg.get("random_erasing", 0.0)),
+        ),
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=num_workers,
+        pin_memory=device.type == "cuda",
+        collate_fn=collate_studies,
+        drop_last=False,
+    )
+    val_loader = DataLoader(
+        StudyDataset(val_groups, train=False, size=image_size),
+        batch_size=max(1, int(cfg.get("val_batch_size", batch_size))),
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=device.type == "cuda",
+        collate_fn=collate_studies,
+    )
+
+    val_study_ids = [g["study"] for g in val_groups]
+    train_study_ids = [g["study"] for g in train_groups]
+    val_labels_ref = np.stack([g["labels"] for g in val_groups], axis=0)
+
+    start_epoch = 0
+    best_main = -1.0
+    best_metrics = None
+    best_state = None
+    best_val_logits = None
+    best_val_probs = None
+    history = []
+
+    if resume and resume_path.is_file():
+        saved = torch.load(resume_path, map_location="cpu", weights_only=False)
+        if saved.get("val_study_ids") != val_study_ids:
+            raise ValueError("续训断点的验证集 Study 划分与当前不一致，拒绝混用！")
+        model.load_state_dict(saved["model"], strict=True)
+        ema.load_state_dict(saved["ema"], strict=True)
+        optimizer.load_state_dict(saved["optimizer"])
+        scaler.load_state_dict(saved["scaler"])
+        start_epoch = int(saved["epoch"])
+        best_main = float(saved["best_main"])
+        best_metrics = saved.get("best_metrics")
+        best_state = saved.get("best_state")
+        best_val_logits = saved.get("best_val_logits")
+        best_val_probs = saved.get("best_val_probs")
+        history = saved.get("history", [])
+        random.setstate(saved["python_rng"])
+        np.random.set_state(saved["numpy_rng"])
+        torch.set_rng_state(saved["torch_rng"])
+        if torch.cuda.is_available() and saved.get("cuda_rng"):
+            torch.cuda.set_rng_state_all(saved["cuda_rng"])
+        mixup_rng.bit_generator.state = saved["mixup_rng"]
+        print(
+            f"[resume] 恢复 {resume_path.name}: 已完成 {start_epoch}/{epochs} 轮, 最佳 Main={best_main:.6f}",
+            flush=True,
+        )
+        if start_epoch >= epochs and best_path.is_file():
+            print(f"[fold {fold_id} 跳过] 已完成全部 {epochs}/{epochs} 轮，复用 {best_path}", flush=True)
+            return best_path
+
+    sam_rho = float(cfg.get("sam_rho", 0.05))
+    ema_decay = float(cfg.get("ema_decay", 0.999))
+    mixup_alpha = float(cfg.get("mixup_alpha", 0.2))
+    warmup_epochs = int(cfg.get("warmup_epochs", 2))
+
+    print(
+        f"[fold {fold_id}] arch={arch}, loss={cfg.get('loss')}, sam_rho={sam_rho}, "
+        f"bs={batch_size}x{grad_accum}={batch_size * grad_accum}, img={image_size}, "
+        f"train={len(train_groups)} ({len(train_subjects)} subj), "
+        f"val={len(val_groups)} ({len(val_subjects)} subj), seed={fold_seed}",
+        flush=True,
+    )
+
+    for epoch in range(start_epoch, epochs):
+        t0 = time.monotonic()
+        model.train()
+        if freeze_until > 0 and hasattr(model, "features"):
+            for idx in range(min(freeze_until, len(model.features))):
+                model.features[idx].eval()
+        factor = lr_schedule_factor(epoch, epochs, warmup_epochs=warmup_epochs)
+        for pg in optimizer.param_groups:
+            pg["lr"] = pg["base_lr"] * factor
+
+        hb = Heartbeat(f"fold{fold_id} ep {epoch + 1}/{epochs}", len(train_groups))
+        seen, loss_sum, steps = 0, 0.0, 0
+        buffer = []
+        for images, targets, indices, signatures, _, _ in train_loader:
+            images, targets = apply_study_mixup(images, targets, indices, signatures, mixup_alpha, mixup_rng)
+            buffer.append((images, targets, indices))
+            if len(buffer) >= grad_accum:
+                step_loss, step_n, updated = _step_macro_batch(
+                    model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device
+                )
+                buffer.clear()
+                seen += step_n
+                loss_sum += step_loss
+                steps += int(updated)
+                hb.update(seen, f"loss={loss_sum / max(seen, 1):.5f}, steps={steps}")
+        if buffer:
+            step_loss, step_n, updated = _step_macro_batch(
+                model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device
+            )
+            buffer.clear()
+            seen += step_n
+            loss_sum += step_loss
+            steps += int(updated)
+            hb.update(seen, f"loss={loss_sum / max(seen, 1):.5f}, steps={steps}")
+
+        val_metrics, val_logits, val_probs, _ = evaluate_model(ema, val_loader, device)
+        main_score = val_metrics["main_score"]
+        improved = main_score > best_main
+        if improved:
+            best_main = main_score
+            best_metrics = val_metrics
+            best_state = cpu_copy(ema.state_dict())
+            best_val_logits = val_logits.astype(np.float32)
+            best_val_probs = val_probs.astype(np.float32)
+
+            best_payload = {
+                "format": "finals_submodel_v1",
+                "member_name": tag,
+                "backbone": arch,
+                "dropout": float(cfg.get("dropout", 0.2)),
+                "image_size": image_size,
+                "fold": fold_id,
+                "n_folds": int(cfg.get("n_folds", 3)) if cfg.get("mode") == "patient_kfold" else 1,
+                "mode": cfg.get("mode", "patient_kfold"),
+                "epoch": epoch + 1,
+                "seed": fold_seed,
+                "loss": cfg.get("loss"),
+                "pretrained_url": BACKBONE_SPECS[arch]["url"],
+                "pretrained_filename": BACKBONE_SPECS[arch]["filename"],
+                "pretrained_sha256": pretrain_sha256,
+                "pretrained_license": BACKBONE_SPECS[arch]["license"],
+                "train_studies": len(train_groups),
+                "val_studies": len(val_groups),
+                "train_study_ids": train_study_ids,
+                "val_study_ids": val_study_ids,
+                "val_labels": val_labels_ref.astype(np.float32),
+                "best_state": best_state,
+                "best_val_logits": best_val_logits,
+                "best_val_probs": best_val_probs,
+                "metrics": best_metrics,
+                "config": dict(cfg),
+                "created_at": datetime.now().isoformat(),
+            }
+            tmp_best = best_path.with_suffix(".pth.tmp")
+            torch.save(best_payload, tmp_best)
+            os.replace(tmp_best, best_path)
+
+        elapsed = time.monotonic() - t0
+        rec = {
+            "epoch": epoch + 1,
+            "train_loss": round(loss_sum / max(seen, 1), 6),
+            "steps": steps,
+            "lr_backbone": round(optimizer.param_groups[0]["lr"], 8),
+            "main_score": round(main_score, 6),
+            "macro_auc": round(val_metrics["macro_auc"], 6),
+            "macro_pr_auc": round(val_metrics["macro_pr_auc"], 6),
+            "weighted_f1_05": round(val_metrics["weighted_f1"], 6),
+            "best_gate": val_metrics["best_gate"],
+            "best_weighted_f1": round(val_metrics["best_weighted_f1"], 6),
+            "improved": int(improved),
+            "elapsed_sec": round(elapsed, 1),
+        }
+        history.append(rec)
+        print(
+            f"[fold {fold_id} ep {epoch + 1:02d}/{epochs:02d}] "
+            f"loss={rec['train_loss']:.5f} | "
+            f"Main={main_score:.6f} (AUC={val_metrics['macro_auc']:.6f}, AP={val_metrics['macro_pr_auc']:.6f}) | "
+            f"wF1@0.5={val_metrics['weighted_f1']:.6f}, best_wF1@{val_metrics['best_gate']}={val_metrics['best_weighted_f1']:.6f} | "
+            f"{'★ NEW BEST' if improved else 'keep'} ({elapsed:.1f}s)",
+            flush=True,
+        )
+
+        # 保存完整断点与日志
+        resume_payload = {
+            "epoch": epoch + 1,
+            "model": cpu_copy(model.state_dict()),
+            "ema": cpu_copy(ema.state_dict()),
+            "optimizer": cpu_copy(optimizer.state_dict()),
+            "scaler": scaler.state_dict(),
+            "best_main": best_main,
+            "best_metrics": best_metrics,
+            "best_state": best_state,
+            "best_val_logits": best_val_logits,
+            "best_val_probs": best_val_probs,
+            "val_study_ids": val_study_ids,
+            "history": history,
+            "python_rng": random.getstate(),
+            "numpy_rng": np.random.get_state(),
+            "torch_rng": torch.get_rng_state(),
+            "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+            "mixup_rng": copy.deepcopy(mixup_rng.bit_generator.state),
+        }
+        tmp_resume = resume_path.with_suffix(".pth.tmp")
+        torch.save(resume_payload, tmp_resume)
+        os.replace(tmp_resume, resume_path)
+
+        log_path.write_text(
+            json.dumps(
+                {
+                    "tag": tag,
+                    "config": cfg,
+                    "fold_seed": fold_seed,
+                    "best_main": best_main,
+                    "best_metrics": best_metrics,
+                    "history": history,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        _write_metrics_csv(csv_path, history)
+
+    print(f"[fold {fold_id} 完成] 最佳 Main={best_main:.6f} -> {best_path}", flush=True)
+    return best_path
