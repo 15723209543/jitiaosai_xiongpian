@@ -104,16 +104,21 @@ def apply_study_mixup(images, labels, study_index, signatures, alpha, rng):
 
 
 def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
-                      sam_rho, ema_decay, device):
+                      sam_rho, ema_decay, device, use_cl=False):
     """执行一个宏观优化步（支持 grad_accum >= 1 与 SAM / 普通 AMP AdamW）。"""
     use_amp = device.type == "cuda"
     n_micro = len(micro_batches)
     optimizer.zero_grad(set_to_none=True)
 
+    def _to_dev(imgs_cpu):
+        if use_cl:
+            return imgs_cpu.to(device, non_blocking=True, memory_format=torch.channels_last)
+        return imgs_cpu.to(device, non_blocking=True)
+
     if sam_rho <= 0:
         loss_total, n_studies = 0.0, 0
         for imgs_cpu, lbls_cpu, idxs_cpu in micro_batches:
-            imgs = imgs_cpu.to(device, non_blocking=True)
+            imgs = _to_dev(imgs_cpu)
             lbls = lbls_cpu.to(device, non_blocking=True)
             idxs = idxs_cpu.to(device, non_blocking=True)
             with torch.autocast(device_type=device.type, enabled=use_amp):
@@ -134,7 +139,7 @@ def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
     # SAM 第一遍：跨所有微批累计梯度并保留干净 BN 统计量
     first_loss_total, n_studies = 0.0, 0
     for imgs_cpu, lbls_cpu, idxs_cpu in micro_batches:
-        imgs = imgs_cpu.to(device, non_blocking=True)
+        imgs = _to_dev(imgs_cpu)
         lbls = lbls_cpu.to(device, non_blocking=True)
         idxs = idxs_cpu.to(device, non_blocking=True)
         with torch.autocast(device_type=device.type, enabled=use_amp):
@@ -167,7 +172,7 @@ def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
     second_loss_total = 0.0
     try:
         for imgs_cpu, lbls_cpu, idxs_cpu in micro_batches:
-            imgs = imgs_cpu.to(device, non_blocking=True)
+            imgs = _to_dev(imgs_cpu)
             lbls = lbls_cpu.to(device, non_blocking=True)
             idxs = idxs_cpu.to(device, non_blocking=True)
             with torch.autocast(device_type=device.type, enabled=use_amp):
@@ -193,15 +198,20 @@ def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
 
 
 @torch.inference_mode()
-def evaluate_model(model, loader, device, use_fp16=True):
+def evaluate_model(model, loader, device, use_fp16=True, use_cl=False):
     """在隔离验证集上评估单模型，返回 (国赛指标字典, logits, probs, labels)。"""
     model.eval()
     all_targets, all_logits, all_probs = [], [], []
     amp_on = bool(use_fp16 and device.type == "cuda")
     hb = Heartbeat("验证集评估", len(loader.dataset))
     for images, targets, indices, _, _, _ in loader:
+        imgs_dev = (
+            images.to(device, non_blocking=True, memory_format=torch.channels_last)
+            if use_cl
+            else images.to(device, non_blocking=True)
+        )
         with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp_on):
-            raw_logits = model(images.to(device, non_blocking=True))
+            raw_logits = model(imgs_dev)
         pooled = pool_study_logits(raw_logits.float(), indices.to(device, non_blocking=True), len(targets))
         probs = torch.sigmoid(pooled)
         all_targets.append(targets.numpy())
@@ -302,7 +312,10 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
         n_trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
         print(f"[freeze] 冻结 features[:{freeze_until}], 可训练参数 {n_trainable / 1e6:.2f}M", flush=True)
 
-    model = model.to(device)
+    use_cl = device.type == "cuda" and "swin" not in arch
+    if device.type == "cuda":
+        torch.backends.cudnn.benchmark = True
+    model = model.to(device, memory_format=torch.channels_last) if use_cl else model.to(device)
     ema = copy.deepcopy(model).eval()
     optimizer = make_optimizer(
         model,
@@ -314,6 +327,15 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
     criterion = build_criterion(cfg, train_groups, device)
 
     num_workers = int(cfg.get("num_workers", 4))
+    loader_kw = {
+        "num_workers": num_workers,
+        "pin_memory": device.type == "cuda",
+        "collate_fn": collate_studies,
+        "persistent_workers": num_workers > 0,
+    }
+    if num_workers > 0:
+        loader_kw["prefetch_factor"] = 2
+
     train_loader = DataLoader(
         StudyDataset(
             train_groups,
@@ -324,18 +346,14 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
         ),
         batch_size=batch_size,
         shuffle=True,
-        num_workers=num_workers,
-        pin_memory=device.type == "cuda",
-        collate_fn=collate_studies,
         drop_last=False,
+        **loader_kw,
     )
     val_loader = DataLoader(
         StudyDataset(val_groups, train=False, size=image_size),
         batch_size=max(1, int(cfg.get("val_batch_size", batch_size))),
         shuffle=False,
-        num_workers=num_workers,
-        pin_memory=device.type == "cuda",
-        collate_fn=collate_studies,
+        **loader_kw,
     )
 
     val_study_ids = [g["study"] for g in val_groups]
@@ -392,13 +410,63 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
         flush=True,
     )
 
+    def _save_best_payload(epoch_num, metrics_d, state_d, logits_a, probs_a):
+        payload = {
+            "format": "finals_submodel_v1",
+            "member_name": tag,
+            "backbone": arch,
+            "dropout": float(cfg.get("dropout", 0.2)),
+            "image_size": image_size,
+            "fold": fold_id,
+            "n_folds": int(cfg.get("n_folds", 3)) if cfg.get("mode") == "patient_kfold" else 1,
+            "mode": cfg.get("mode", "patient_kfold"),
+            "epoch": epoch_num,
+            "seed": fold_seed,
+            "loss": cfg.get("loss"),
+            "pretrained_url": BACKBONE_SPECS[arch]["url"],
+            "pretrained_filename": BACKBONE_SPECS[arch]["filename"],
+            "pretrained_sha256": pretrain_sha256,
+            "pretrained_license": BACKBONE_SPECS[arch]["license"],
+            "train_studies": len(train_groups),
+            "val_studies": len(val_groups),
+            "train_study_ids": train_study_ids,
+            "val_study_ids": val_study_ids,
+            "val_labels": val_labels_ref.astype(np.float32),
+            "best_state": state_d,
+            "best_val_logits": logits_a,
+            "best_val_probs": probs_a,
+            "metrics": metrics_d,
+            "config": dict(cfg),
+            "created_at": datetime.now().isoformat(),
+        }
+        tmp_best = best_path.with_suffix(".pth.tmp")
+        torch.save(payload, tmp_best)
+        os.replace(tmp_best, best_path)
+
+    if init_model_pt and start_epoch == 0:
+        init_metrics, init_logits, init_probs, _ = evaluate_model(ema, val_loader, device, use_cl=use_cl)
+        best_main = float(init_metrics["main_score"])
+        best_metrics = init_metrics
+        best_state = cpu_copy(ema.state_dict())
+        best_val_logits = init_logits.astype(np.float32)
+        best_val_probs = init_probs.astype(np.float32)
+        _save_best_payload(0, best_metrics, best_state, best_val_logits, best_val_probs)
+        print(
+            f"[init eval] ep=0 | Main={best_main:.6f} "
+            f"(AUC={init_metrics['macro_auc']:.6f}, AP={init_metrics['macro_pr_auc']:.6f}) | "
+            f"best_wF1@{init_metrics['best_gate']}={init_metrics['best_weighted_f1']:.6f}",
+            flush=True,
+        )
+
     for epoch in range(start_epoch, epochs):
         t0 = time.monotonic()
         model.train()
         if freeze_until > 0 and hasattr(model, "features"):
             for idx in range(min(freeze_until, len(model.features))):
                 model.features[idx].eval()
-        factor = lr_schedule_factor(epoch, epochs, warmup_epochs=warmup_epochs)
+        factor = lr_schedule_factor(
+            epoch, epochs, warmup_epochs=warmup_epochs, min_ratio=float(cfg.get("min_lr_ratio", 0.05))
+        )
         for pg in optimizer.param_groups:
             pg["lr"] = pg["base_lr"] * factor
 
@@ -410,7 +478,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             buffer.append((images, targets, indices))
             if len(buffer) >= grad_accum:
                 step_loss, step_n, updated = _step_macro_batch(
-                    model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device
+                    model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device, use_cl=use_cl
                 )
                 buffer.clear()
                 seen += step_n
@@ -419,7 +487,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
                 hb.update(seen, f"loss={loss_sum / max(seen, 1):.5f}, steps={steps}")
         if buffer:
             step_loss, step_n, updated = _step_macro_batch(
-                model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device
+                model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device, use_cl=use_cl
             )
             buffer.clear()
             seen += step_n
@@ -427,7 +495,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             steps += int(updated)
             hb.update(seen, f"loss={loss_sum / max(seen, 1):.5f}, steps={steps}")
 
-        val_metrics, val_logits, val_probs, _ = evaluate_model(ema, val_loader, device)
+        val_metrics, val_logits, val_probs, _ = evaluate_model(ema, val_loader, device, use_cl=use_cl)
         main_score = val_metrics["main_score"]
         improved = main_score > best_main
         if improved:
@@ -436,38 +504,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             best_state = cpu_copy(ema.state_dict())
             best_val_logits = val_logits.astype(np.float32)
             best_val_probs = val_probs.astype(np.float32)
-
-            best_payload = {
-                "format": "finals_submodel_v1",
-                "member_name": tag,
-                "backbone": arch,
-                "dropout": float(cfg.get("dropout", 0.2)),
-                "image_size": image_size,
-                "fold": fold_id,
-                "n_folds": int(cfg.get("n_folds", 3)) if cfg.get("mode") == "patient_kfold" else 1,
-                "mode": cfg.get("mode", "patient_kfold"),
-                "epoch": epoch + 1,
-                "seed": fold_seed,
-                "loss": cfg.get("loss"),
-                "pretrained_url": BACKBONE_SPECS[arch]["url"],
-                "pretrained_filename": BACKBONE_SPECS[arch]["filename"],
-                "pretrained_sha256": pretrain_sha256,
-                "pretrained_license": BACKBONE_SPECS[arch]["license"],
-                "train_studies": len(train_groups),
-                "val_studies": len(val_groups),
-                "train_study_ids": train_study_ids,
-                "val_study_ids": val_study_ids,
-                "val_labels": val_labels_ref.astype(np.float32),
-                "best_state": best_state,
-                "best_val_logits": best_val_logits,
-                "best_val_probs": best_val_probs,
-                "metrics": best_metrics,
-                "config": dict(cfg),
-                "created_at": datetime.now().isoformat(),
-            }
-            tmp_best = best_path.with_suffix(".pth.tmp")
-            torch.save(best_payload, tmp_best)
-            os.replace(tmp_best, best_path)
+            _save_best_payload(epoch + 1, best_metrics, best_state, best_val_logits, best_val_probs)
 
         elapsed = time.monotonic() - t0
         rec = {
@@ -534,6 +571,22 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             encoding="utf-8",
         )
         _write_metrics_csv(csv_path, history)
+
+    if cfg.get("weight_soup", True) and best_state is not None and epochs >= 2:
+        current_ema = cpu_copy(ema.state_dict())
+        mixed = {}
+        for k, v in current_ema.items():
+            mixed[k] = torch.lerp(best_state[k], v, 0.5) if v.is_floating_point() else v
+        ema.load_state_dict(mixed, strict=True)
+        soup_metrics, soup_logits, soup_probs, _ = evaluate_model(ema, val_loader, device, use_cl=use_cl)
+        if soup_metrics["main_score"] > best_main:
+            best_main = float(soup_metrics["main_score"])
+            best_metrics = soup_metrics
+            best_state = mixed
+            best_val_logits = soup_logits.astype(np.float32)
+            best_val_probs = soup_probs.astype(np.float32)
+            _save_best_payload(epochs, best_metrics, best_state, best_val_logits, best_val_probs)
+            print(f"[soup] 权重平均提升至 Main={best_main:.6f} (AUC={best_metrics['macro_auc']:.6f}, AP={best_metrics['macro_pr_auc']:.6f})", flush=True)
 
     print(f"[fold {fold_id} 完成] 最佳 Main={best_main:.6f} -> {best_path}", flush=True)
     return best_path

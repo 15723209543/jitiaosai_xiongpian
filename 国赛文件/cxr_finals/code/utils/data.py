@@ -9,6 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
+from PIL import Image
 from torch.utils.data import Dataset
 from torchvision.transforms import (
     ColorJitter,
@@ -16,7 +17,6 @@ from torchvision.transforms import (
     Normalize,
     RandomAffine,
     RandomErasing,
-    ToPILImage,
     ToTensor,
 )
 
@@ -334,25 +334,41 @@ def patient_group_folds(groups, n_splits=3, seed=2026):
     return bins
 
 
+def _resize_antialiased_bgr(img_bgr, size=384):
+    """带抗混叠的快速缩放：先 2x pyrDown 降采样再使用 INTER_AREA，消除直接 INTER_LINEAR 的混叠降分。"""
+    h, w = img_bgr.shape[:2]
+    while min(h, w) >= size * 4:
+        img_bgr = cv2.pyrDown(img_bgr)
+        h, w = img_bgr.shape[:2]
+    interp = cv2.INTER_AREA if max(h, w) > size else cv2.INTER_LINEAR
+    return cv2.resize(img_bgr, (size, size), interpolation=interp)
+
+
+def read_image_pil(path, size=384):
+    """使用 libjpeg draft 降采样解码并抗混叠双线性缩放到 (size, size) RGB PIL.Image，比全分辨率解码快 3~4 倍。"""
+    with Image.open(path) as img:
+        if img.format == "JPEG":
+            img.draft("RGB", (size, size))
+        rgb = img.convert("RGB")
+        if rgb.size != (size, size):
+            rgb = rgb.resize((size, size), Image.Resampling.BILINEAR)
+        return rgb
+
+
 def read_image_rgb(path, size=384):
-    """使用 OpenCV 读图并线性缩放到 (size, size) RGB uint8，兼容中文路径且与 predict_and_cost.py 完全一致。"""
-    p_str = str(path)
-    if p_str.isascii():
-        img_bgr = cv2.imread(p_str, cv2.IMREAD_COLOR)
-    else:
-        img_bgr = None
-    if img_bgr is None:
-        buf = np.fromfile(p_str, dtype=np.uint8)
-        img_bgr = cv2.imdecode(buf, cv2.IMREAD_COLOR)
-    if img_bgr is None:
-        raise ValueError(f"无法读取图像：{path}")
-    img = cv2.resize(img_bgr, (size, size), interpolation=cv2.INTER_LINEAR)
+    """读取并抗混叠缩放到 (size, size) RGB uint8。"""
+    return np.asarray(read_image_pil(path, size=size), dtype=np.uint8)
+
+
+def preprocess_bgr_u8(img_bgr, size=384):
+    """单张 BGR 图像 -> (size, size, 3) uint8 RGB（将 float32 归一化移至 GPU 执行，减少 4x 拷贝开销）。"""
+    img = _resize_antialiased_bgr(img_bgr, size=size)
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
 
 def preprocess_bgr(img_bgr, size=384):
     """单张 BGR 图像 -> (3, size, size) float32 ImageNet 归一化张量（逐图独立、确定性）。"""
-    img = cv2.resize(img_bgr, (size, size), interpolation=cv2.INTER_LINEAR)
+    img = _resize_antialiased_bgr(img_bgr, size=size)
     img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     img = (img.astype(np.float32) - _MEAN_255) * _INV_STD_255
     return np.ascontiguousarray(img.transpose(2, 0, 1))
@@ -369,7 +385,7 @@ class StudyDataset(Dataset):
         if not self.groups:
             raise ValueError("StudyDataset 不能为空")
 
-        ops = [ToPILImage()]
+        ops = []
         if self.train:
             ops.extend([
                 RandomAffine(degrees=7, translate=(0.02, 0.02), scale=(0.95, 1.05)),
@@ -399,7 +415,7 @@ class StudyDataset(Dataset):
             views.sort(key=lambda item: (item["view"], item["dicom"]))
 
         images = torch.stack(
-            [self.transform(read_image_rgb(item["path"], self.size)) for item in views]
+            [self.transform(read_image_pil(item["path"], self.size)) for item in views]
         )
         target = group["labels"]
         return (

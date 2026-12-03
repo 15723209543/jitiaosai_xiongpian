@@ -93,6 +93,49 @@ def compute_pos_weights(train_groups, max_weight=4.0):
     return torch.where(counts > 0, weights, torch.full_like(weights, max_weight))
 
 
+class PairwiseRankingLoss(nn.Module):
+    """批内成对排序损失（支持 MixUp 软标签），直接优化各类 ROC-AUC 与高分端 PR-AUC。"""
+
+    def __init__(self, eval_classes=9, margin=0.0, min_diff=0.25):
+        super().__init__()
+        self.eval_classes = int(eval_classes)
+        self.margin = float(margin)
+        self.min_diff = float(min_diff)
+
+    def forward(self, logits, targets):
+        z = logits.float()[:, : self.eval_classes]
+        y = targets.float()[:, : self.eval_classes]
+        # (B, 1, C) - (1, B, C) -> (B, B, C)
+        y_diff = y.unsqueeze(1) - y.unsqueeze(0)
+        mask = y_diff > self.min_diff
+        if not mask.any():
+            return z.sum() * 0.0
+        z_diff = z.unsqueeze(1) - z.unsqueeze(0)
+        pair_loss = nn.functional.softplus(self.margin - z_diff)
+        # 按类平均，避免常见类主导梯度，重点拉高罕见类 AUC / PR-AUC
+        class_losses = []
+        for c in range(z.shape[1]):
+            cm = mask[:, :, c]
+            if cm.any():
+                class_losses.append(pair_loss[:, :, c][cm].mean())
+        if not class_losses:
+            return z.sum() * 0.0
+        return torch.stack(class_losses).mean()
+
+
+class HybridASLRankLoss(nn.Module):
+    """ASL + 成对排序损失联合优化：兼顾概率校准（PR-AUC/wF1）与全局排序（Macro-AUC）。"""
+
+    def __init__(self, gamma_neg=2.0, gamma_pos=0.0, clip=0.02, rank_weight=0.25):
+        super().__init__()
+        self.asl = AsymmetricLoss(gamma_neg=gamma_neg, gamma_pos=gamma_pos, clip=clip)
+        self.rank = PairwiseRankingLoss(eval_classes=9, margin=0.5, min_diff=0.25)
+        self.rank_weight = float(rank_weight)
+
+    def forward(self, logits, targets):
+        return self.asl(logits, targets) + self.rank_weight * self.rank(logits, targets)
+
+
 def build_criterion(cfg, train_groups, device):
     """根据配置构造多标签损失函数。"""
     loss_name = str(cfg.get("loss", "bce_weighted")).lower()
@@ -107,6 +150,13 @@ def build_criterion(cfg, train_groups, device):
             gamma_neg=float(cfg.get("asl_gamma_neg", 2.0)),
             gamma_pos=float(cfg.get("asl_gamma_pos", 0.0)),
             clip=float(cfg.get("asl_clip", 0.02)),
+        )
+    if loss_name == "asl_rank":
+        return HybridASLRankLoss(
+            gamma_neg=float(cfg.get("asl_gamma_neg", 2.0)),
+            gamma_pos=float(cfg.get("asl_gamma_pos", 0.0)),
+            clip=float(cfg.get("asl_clip", 0.02)),
+            rank_weight=float(cfg.get("rank_weight", 0.25)),
         )
     if loss_name == "focal":
         pw = compute_pos_weights(train_groups, max_weight=max_pw).to(device)

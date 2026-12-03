@@ -36,11 +36,11 @@ if (_THIS_DIR / "model.py").is_file():
     if str(_THIS_DIR) not in sys.path:
         sys.path.insert(0, str(_THIS_DIR))
     from model import load_deployment_ensemble  # noqa: E402
-    from utils.data import preprocess_bgr  # noqa: E402
+    from utils.data import preprocess_bgr_u8  # noqa: E402
 elif (_PARENT_DIR / "src" / "models.py").is_file():
     if str(_PARENT_DIR) not in sys.path:
         sys.path.insert(0, str(_PARENT_DIR))
-    from src.data import preprocess_bgr  # noqa: E402
+    from src.data import preprocess_bgr_u8  # noqa: E402
     from src.models import load_deployment_ensemble  # noqa: E402
 else:
     raise ImportError("无法定位模型模块（未找到同级 model.py 或上级 src/models.py）")
@@ -109,8 +109,8 @@ def load_model(device):
 
 
 def preprocess(img_bgr):
-    """单张图预处理: cv2 BGR ndarray -> (3, IMAGE_SIZE, IMAGE_SIZE) float32 ImageNet 归一化张量。"""
-    return preprocess_bgr(img_bgr, size=IMAGE_SIZE)
+    """单张图预处理: cv2 BGR ndarray -> (IMAGE_SIZE, IMAGE_SIZE, 3) uint8 RGB（GPU 端完成归一化）。"""
+    return preprocess_bgr_u8(img_bgr, size=IMAGE_SIZE)
 
 
 def predict_batch(model, batch, device, use_fp16, meta_rows=None):
@@ -151,7 +151,12 @@ def _meta_field(row, key):
 
 
 def build_file_index(data_root):
-    """数据集文件名索引：一次性递归扫描 data_root。"""
+    """数据集文件名索引：一次性递归扫描 data_root。
+    返回 (相对路径末三段索引, 文件名主干索引):
+      - by_rel_stem: {"subject/study/dicom主干"(小写): 实际 Path}
+        取末三段是为了兼容 data_root 下多一层子目录（如 test_merge/）的结构;
+      - by_name:     {"文件名主干"(小写): [实际 Path, ...]}
+    只收录图片扩展名, 忽略脚本/CSV 等其他文件。"""
     by_rel_stem = {}
     by_name = {}
     for dirpath, _dirnames, filenames in os.walk(data_root):
@@ -169,18 +174,23 @@ def build_file_index(data_root):
 
 
 def resolve_image(row, data_root, index):
-    """把 meta 行解析成实际图片路径。"""
+    """把 meta 行解析成实际图片路径。
+    依次尝试: Subject_id/Study_id/Dicom_id 相对路径（末三段匹配） ->
+              文件名主干唯一命中（兜底, 会打印警告） -> 拼预期路径（读图失败时兜底中性概率）。
+    按文件名回退可能把预测错配到别的图上, 因此一旦启用就打印警告; 同名有歧义时拒绝回退。"""
     by_rel_stem, by_name = index
     subject = _meta_field(row, "Subject_id")
     study = _meta_field(row, "Study_id")
     dicom = _meta_field(row, "Dicom_id")
     stem = Path(dicom).stem if dicom else ""
 
+    # 1) 精确相对路径: <Subject_id>/<Study_id>/<Dicom_id>
     if subject and study and stem:
         p = by_rel_stem.get(f"{subject}/{study}/{stem}".lower())
         if p is not None:
             return p
 
+    # 2) 文件名主干（Dicom_id）唯一命中时兜底
     if stem:
         cands = by_name.get(stem.lower(), [])
         if len(cands) == 1:
@@ -197,6 +207,7 @@ def resolve_image(row, data_root, index):
                 f"且同名图有 {len(cands)} 张 {[str(c) for c in cands[:5]]}..., 拒绝回退",
             )
 
+    # 3) 预期路径（不存在时读图返回 None, 由调用方按中性概率兜底）
     return data_root / subject / study / f"{stem or '__missing__'}.jpg"
 
 
@@ -209,7 +220,8 @@ def read_one(path):
 
 
 def aggregate_study(probs, study_agg="mean"):
-    """图级概率 (n_views, NUM_CLASSES) -> study 级 (NUM_CLASSES,)。"""
+    """图级概率 (n_views, NUM_CLASSES) -> study 级 (NUM_CLASSES,)。
+    study_agg: "mean"（均值, 推荐）或 "max"（取最大）。"""
     if study_agg == "mean":
         return np.mean(probs, axis=0)
     if study_agg == "max":
@@ -220,9 +232,12 @@ def aggregate_study(probs, study_agg="mean"):
 def run_cost(model, rows, data_root, device, use_fp16,
              n_samples=100, warmup=5, seed=2026, study_agg="mean"):
     """cost 基准: 以 study 为单位, 从 meta 随机抽 n_samples + warmup 个 study,
-    前 warmup 个预热(不计时), 后 n_samples 个逐个端到端计时（study 之间串行）。"""
+    前 warmup 个预热(不计时), 后 n_samples 个逐个端到端计时（study 之间串行）。
+    一个 study 的全部图片合并成一个 batch, 复用 predict_batch 一次前向（多图并行）,
+    再按 study 聚合, 返回 cost.json 内容。"""
     index = build_file_index(data_root)
 
+    # 按 Study_id 分组（保留 meta 中出现顺序）
     study_order, study_rows = [], {}
     for i, row in enumerate(rows):
         sid = _meta_field(row, "Study_id")
@@ -237,7 +252,7 @@ def run_cost(model, rows, data_root, device, use_fp16,
     rng.shuffle(study_order)
     total = warmup + n_samples
     picked = []
-    for sid in study_order:
+    for sid in study_order:                  # 顺序补抽, 跳过没有可用图片的 study
         if len(picked) >= total:
             break
         items = [(i, resolve_image(rows[i], data_root, index))
@@ -245,10 +260,12 @@ def run_cost(model, rows, data_root, device, use_fp16,
         items = [(i, p) for i, p in items if p.is_file()]
         if items:
             picked.append(items)
-    warm_items = picked[:warmup]
-    timed_items = picked[warmup:warmup + n_samples]
+    warm_items = picked[:warmup]             # 前 warmup 个 study: 只预热, 不计时
+    timed_items = picked[warmup:warmup + n_samples]  # 后 n_samples 个 study: 正式计时
 
     def once(item):
+        """一个 study 的端到端处理: 读入其全部图片并合并成一个 batch,
+        复用 predict_batch 一次前向（多图并行）, 再按 study 聚合。"""
         arrs, kept = [], []
         for i, path in item:
             arr = read_one(path)
@@ -257,21 +274,21 @@ def run_cost(model, rows, data_root, device, use_fp16,
                 kept.append(i)
         if not arrs:
             return None, 0.0
-        x = torch.from_numpy(np.stack(arrs))
+        x = torch.from_numpy(np.stack(arrs))     # (该 study 图片数, 3, H, W)
         ti = time.perf_counter()
         probs = predict_batch(model, x, device, use_fp16,
                               meta_rows=[rows[i] for i in kept])
         study_prob = aggregate_study(probs, study_agg)
         return study_prob, time.perf_counter() - ti
 
-    for item in warm_items:
+    for item in warm_items:                  # warmup 不计时（首帧含 CUDA 初始化）
         try:
             once(item)
         except Exception:
             pass
 
     times, infer_times, n_fail = [], [], 0
-    for item in timed_items:
+    for item in timed_items:                 # 端到端: 读图+预处理 → 一次合并前向+study 聚合
         t0 = time.perf_counter()
         try:
             result, infer_s = once(item)
@@ -288,9 +305,9 @@ def run_cost(model, rows, data_root, device, use_fp16,
     if not times:
         raise RuntimeError("cost 基准全部失败: 无一成 study 可用")
     return {
-        "avg_cost": round(float(np.mean(times)), 3),
-        "avg_cost_infer": round(float(np.mean(infer_times)), 3),
-        "n_samples": len(times),
+        "avg_cost": round(float(np.mean(times)), 3),          # 流水线只认这个字段
+        "avg_cost_infer": round(float(np.mean(infer_times)), 3),  # 一次合并前向+聚合
+        "n_samples": len(times),                              # 计时样本数（study 数）
         "n_fail": n_fail,
         "warmup": warmup,
         "seed": seed,
@@ -302,12 +319,16 @@ def run_prediction(model, rows, data_root, out_dir, device,
                    num_workers, batch_size, use_fp16,
                    gate_threshold=0.5, study_agg="mean",
                    write_gate=True, progress_every=2000):
-    """阶段二全量预测: 以 study 为单位分批串行执行, 输出 submission.csv。"""
+    """阶段二全量预测: 以 study 为单位分批串行执行, batch_size 为每批并行处理的
+    study 数。批内用 num_workers 个线程并行读图/预处理, 本批所有 study 的全部图片
+    一次前向, 再按 Study_id 聚合, 输出 submission.csv
+    （长表: Study_id / Predict_class / Probability / Gate, 每个 study 10 行）。"""
     n = len(rows)
-    results = np.full((n, NUM_CLASSES), np.nan, dtype=np.float32)
+    results = np.full((n, NUM_CLASSES), np.nan, dtype=np.float32)  # 逐图概率, 按索引回填
     index = build_file_index(data_root)
     paths = [resolve_image(row, data_root, index) for row in rows]
 
+    # 按 Study_id 分组（保留 meta 中出现顺序）, study 是阶段二的分批单位
     study_order, study_rows = [], {}
     for i, row in enumerate(rows):
         sid = _meta_field(row, "Study_id")
@@ -322,10 +343,12 @@ def run_prediction(model, rows, data_root, out_dir, device,
     t_start = time.perf_counter()
 
     with ThreadPoolExecutor(max_workers=max(1, num_workers)) as pool:
+        # 每批 batch_size 个 study; 批与批之间串行, 批内 study 并行处理
         for b0 in range(0, len(study_order), batch_size):
             batch_studies = study_order[b0:b0 + batch_size]
             tasks = [(i, paths[i]) for sid in batch_studies for i in study_rows[sid]]
 
+            # 批内并行读图+预处理（futures 按任务顺序消费, 结果与索引一一对应）
             futures = [(pool.submit(read_one, path), i) for i, path in tasks]
             batch_idx, batch_arr = [], []
             for fut, i in futures:
@@ -343,6 +366,7 @@ def run_prediction(model, rows, data_root, out_dir, device,
                     speed = done / max(time.perf_counter() - t_start, 1e-6)
                     print(f"[predict] {done}/{n} ({speed:.1f} 张/s)", flush=True)
 
+            # 本批所有 study 的图片合成一个 batch 前向, 回填逐图概率
             if batch_arr:
                 x = torch.from_numpy(np.stack(batch_arr))
                 probs = predict_batch(model, x, device, use_fp16,
@@ -352,17 +376,19 @@ def run_prediction(model, rows, data_root, out_dir, device,
 
     n_nan = int(np.isnan(results).any(axis=1).sum())
     if n_nan:
-        results = np.where(np.isnan(results), 0.5, results)
+        results = np.where(np.isnan(results), 0.5, results)  # 兜底: 不可读图给中性概率
         print(f"[predict] {n_nan} 张不可读, 已按 0.5 中性概率兜底", flush=True)
 
+    # ---------------- study 级聚合 + 长表输出 ----------------
     records = []
     for sid in study_order:
-        probs = aggregate_study(results[study_rows[sid]], study_agg)
+        probs = aggregate_study(results[study_rows[sid]], study_agg)  # (NUM_CLASSES,)
         for c in range(1, NUM_CLASSES + 1):
             records.append({"Study_id": sid, "Predict_class": c,
                             "Probability": float(probs[c - 1])})
     sub = pd.DataFrame(records, columns=["Study_id", "Predict_class", "Probability"])
     if write_gate and len(sub):
+        # Gate 为全局阈值（合并单元格风格）: 仅首行有值, 其余留空
         sub["Gate"] = np.nan
         sub.loc[0, "Gate"] = float(gate_threshold)
 
@@ -375,9 +401,12 @@ def run_prediction(model, rows, data_root, out_dir, device,
 
 def main():
     ap = argparse.ArgumentParser(description="决赛预测+耗时评测（人工智能·决赛）")
-    ap.add_argument("--data_root", required=True, help="图片根目录绝对路径")
-    ap.add_argument("--meta", required=True, help="元数据 csv 绝对路径（test_merge.csv）")
+    ap.add_argument("--data_root", required=True,
+                    help="图片根目录绝对路径")
+    ap.add_argument("--meta", required=True,
+                    help="元数据 csv 绝对路径（test_merge.csv）")
     ap.add_argument("--out_dir", required=True, help="输出目录绝对路径")
+    # num_workers / batch_size 均有默认值, 一般无需传入, 不建议修改
     ap.add_argument("--num_workers", type=int, default=4,
                     help="阶段二读图线程数（默认 4, 不建议修改）")
     ap.add_argument("--batch_size", type=int, default=32,
@@ -394,6 +423,7 @@ def main():
     out_dir = Path(args.out_dir)
     for flag, p in (("--data_root", data_root), ("--meta", meta_path),
                     ("--out_dir", out_dir)):
+        # 兼容 POSIX 绝对路径（如 /data/...）与 Windows 盘符路径（如 D:\...）
         if not (p.is_absolute() or str(p).startswith(("/", "\\"))):
             raise SystemExit(
                 f"{flag} 必须是本机绝对路径（当前为 {str(p)!r}）; "
@@ -408,6 +438,7 @@ def main():
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
 
+    # utf-8-sig 兼容 Excel 导出的 BOM; dtype=str 防止纯数字 ID 被推断成 int 丢前导零
     meta = pd.read_csv(meta_path, encoding="utf-8-sig", dtype=str)
     required = ("Dicom_id", "Subject_id", "Study_id")
     missing = [c for c in required if c not in meta.columns]
@@ -426,6 +457,7 @@ def main():
     model.eval()
     print(f"[init] 模型加载完成, 耗时 {time.perf_counter() - t0:.1f}s", flush=True)
 
+    # 阶段一: cost 基准（与全量预测共用模型）
     cost = run_cost(model, rows, data_root, device, use_fp16,
                     n_samples=COST_STUDIES, warmup=COST_WARMUP, seed=COST_SEED,
                     study_agg=STUDY_AGG)
@@ -434,6 +466,7 @@ def main():
     print(f"[cost] avg_cost={cost['avg_cost']}ms "
           f"(其中推理+后处理 {cost['avg_cost_infer']}ms, n={cost['n_samples']}, 失败 {cost['n_fail']})", flush=True)
 
+    # 阶段二: 全量预测
     run_prediction(model, rows, data_root, out_dir, device,
                    num_workers=args.num_workers, batch_size=args.batch_size,
                    use_fp16=use_fp16, gate_threshold=GATE_THRESHOLD,

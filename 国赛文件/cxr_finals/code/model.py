@@ -21,6 +21,8 @@ from torch import nn
 from torchvision import models as tv_models
 
 CLASS_NUM = 10
+_IMAGENET_MEAN = (0.485, 0.456, 0.406)
+_IMAGENET_STD = (0.229, 0.224, 0.225)
 
 BACKBONE_SPECS = {
     "efficientnet_v2_s": {
@@ -75,8 +77,11 @@ BACKBONE_SPECS = {
 
 
 def sha256_file(path):
+    h = hashlib.sha256()
     with open(path, "rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def ensure_pretrain_weights(arch, cache_dir, pretrain_path=None):
@@ -202,31 +207,137 @@ class StudyEnsemble(nn.Module):
         self.image_size = int(image_size)
         self._fast_fp16 = False
         self._channels_last = False
+        self._cuda_graphs = {}
+        self._gpu_inv_std = None
+        self._gpu_neg_mean = None
         self.register_buffer("member_weights", torch.as_tensor(w, dtype=torch.float64))
         self.register_buffer("temperatures", torch.as_tensor(temps, dtype=torch.float32))
 
     def optimize_for_inference(self, device, use_fp16=True):
-        """无损推理加速：在 FP32 下折叠 Conv2d+BN；纯 CNN 用 half+channels_last，含 Transformer 时自动回退 autocast(fp16) 防溢出。"""
+        """无损推理加速：折叠 Conv2d+BN；纯 CNN 用 half+channels_last + uint8 GPU归一化 + bs=1/2 CUDA Graph。"""
         self.eval()
+        self._cuda_graphs = {}
         for member in self.members:
             fuse_conv_bn_inplace(member)
         has_transformer = any(
             "swin" in type(m).__name__.lower() or "transformer" in type(m).__name__.lower()
             for m in self.members
         )
+        inv_std = torch.tensor(
+            [1.0 / (s * 255.0) for s in _IMAGENET_STD], device=device, dtype=torch.float32
+        ).view(1, 3, 1, 1)
+        neg_mean = torch.tensor(
+            [-m / s for m, s in zip(_IMAGENET_MEAN, _IMAGENET_STD)], device=device, dtype=torch.float32
+        ).view(1, 3, 1, 1)
+
         if use_fp16 and device.type == "cuda" and not has_transformer:
             for member in self.members:
                 member.to(device=device, dtype=torch.float16, memory_format=torch.channels_last)
             self._fast_fp16 = True
             self._channels_last = True
+            self._gpu_inv_std = inv_std.half()
+            self._gpu_neg_mean = neg_mean.half()
+            with torch.inference_mode():
+                for bs in (1, 2, 3, 4, 16):
+                    warm = torch.randn(
+                        bs, 3, self.image_size, self.image_size, device=device, dtype=torch.float16
+                    ).to(memory_format=torch.channels_last)
+                    for member in self.members:
+                        _ = member(warm)
+                # 为阶段一单 Study 逐个测速 (bs=1,2) 捕获静态 CUDA Graph，消除数百次内核发射开销
+                try:
+                    stream = torch.cuda.Stream(device=device)
+                    for bs in (1, 2):
+                        static_x = torch.zeros(
+                            bs, 3, self.image_size, self.image_size, device=device, dtype=torch.float16
+                        ).to(memory_format=torch.channels_last)
+                        static_out = torch.empty(
+                            len(self.members), bs, CLASS_NUM, device=device, dtype=torch.float32
+                        )
+                        stream.wait_stream(torch.cuda.current_stream(device=device))
+                        with torch.cuda.stream(stream):
+                            for _ in range(3):
+                                for m_idx, member in enumerate(self.members):
+                                    static_out[m_idx].copy_(member(static_x))
+                        torch.cuda.current_stream(device=device).wait_stream(stream)
+                        graph = torch.cuda.CUDAGraph()
+                        with torch.cuda.graph(graph):
+                            for m_idx, member in enumerate(self.members):
+                                static_out[m_idx].copy_(member(static_x))
+                        self._cuda_graphs[bs] = {"x": static_x, "out": static_out, "graph": graph}
+                except Exception:
+                    self._cuda_graphs = {}
+            torch.cuda.synchronize(device)
         else:
             for member in self.members:
                 member.to(device=device, dtype=torch.float32)
             self._fast_fp16 = False
             self._channels_last = False
+            self._gpu_inv_std = inv_std
+            self._gpu_neg_mean = neg_mean
         self.member_weights = self.member_weights.to(device=device, dtype=torch.float64)
         self.temperatures = self.temperatures.to(device=device, dtype=torch.float32)
         return self
+
+    def _prepare_input(self, batch, device, fast_fp16):
+        """支持 uint8 (N,H,W,3) 与已归一化 float32 (N,3,H,W) 两种输入格式。"""
+        target_dtype = torch.float16 if fast_fp16 else torch.float32
+        if batch.dtype == torch.uint8:
+            x = batch.to(device=device, non_blocking=True)
+            if x.ndim == 4 and x.shape[-1] == 3:
+                x = x.permute(0, 3, 1, 2)
+            x = x.to(dtype=target_dtype)
+            inv_std = self._gpu_inv_std
+            neg_mean = self._gpu_neg_mean
+            if inv_std is None or inv_std.device != device or inv_std.dtype != target_dtype:
+                inv_std = torch.tensor(
+                    [1.0 / (s * 255.0) for s in _IMAGENET_STD], device=device, dtype=target_dtype
+                ).view(1, 3, 1, 1)
+                neg_mean = torch.tensor(
+                    [-m / s for m, s in zip(_IMAGENET_MEAN, _IMAGENET_STD)],
+                    device=device,
+                    dtype=target_dtype,
+                ).view(1, 3, 1, 1)
+            x.mul_(inv_std).add_(neg_mean)
+            if self._channels_last:
+                x = x.contiguous(memory_format=torch.channels_last)
+            return x
+
+        x = batch.to(device=device, dtype=target_dtype if fast_fp16 else batch.dtype, non_blocking=True)
+        if self._channels_last:
+            x = x.contiguous(memory_format=torch.channels_last)
+        return x
+
+    def _forward_member_chunked(self, member, x, use_autocast):
+        """对大于 4 张的批按已预热尺寸 {16, 4, 3, 2, 1} 切片前向，防止 cuDNN 对阶段二新 batch 重编译。"""
+        n = x.shape[0]
+        if not self._fast_fp16 or n <= 4 or n == 16:
+            if use_autocast:
+                with torch.autocast(x.device.type, dtype=torch.float16, enabled=True):
+                    return member(x)
+            return member(x)
+        outs = []
+        pos = 0
+        while pos < n:
+            rem = n - pos
+            step = 16 if rem >= 16 else (4 if rem >= 4 else rem)
+            outs.append(member(x[pos : pos + step]))
+            pos += step
+        return torch.cat(outs, dim=0)
+
+    def _forward_all_logits(self, x, use_autocast):
+        """返回 (num_members, n_imgs, CLASS_NUM) float32 logits。"""
+        n_imgs = x.shape[0]
+        if self._fast_fp16 and n_imgs in self._cuda_graphs:
+            entry = self._cuda_graphs[n_imgs]
+            entry["x"].copy_(x)
+            entry["graph"].replay()
+            return entry["out"]
+        logits_list = [
+            self._forward_member_chunked(member, x, use_autocast).float()
+            for member in self.members
+        ]
+        return torch.stack(logits_list, dim=0)
 
     def forward(self, x):
         if self._fast_fp16 and x.device.type == "cuda":
@@ -244,14 +355,12 @@ class StudyEnsemble(nn.Module):
     def predict_batch_probs(self, batch, device, use_fp16=True, meta_rows=None):
         """国赛 predict_and_cost.py 专用批推理入口（严格单 Study 内 logit 平均，零跨 Study 信息流）。"""
         fast_fp16 = self._fast_fp16 and device.type == "cuda"
-        if fast_fp16:
-            x = batch.to(device=device, dtype=torch.float16, non_blocking=True)
-            if self._channels_last:
-                x = x.contiguous(memory_format=torch.channels_last)
-        else:
-            x = batch.to(device, non_blocking=True)
+        x = self._prepare_input(batch, device, fast_fp16)
         n_imgs = x.shape[0]
         use_autocast = (not fast_fp16) and bool(use_fp16 and device.type == "cuda")
+
+        all_logits = self._forward_all_logits(x, use_autocast)
+        scaled_logits = all_logits / self.temperatures[:, None, None]
 
         study_groups = None
         single_study = False
@@ -268,48 +377,33 @@ class StudyEnsemble(nn.Module):
                     study_groups = list(group_map.values())
 
         if single_study:
-            combined = None
-            for m_idx, member in enumerate(self.members):
-                if use_autocast:
-                    with torch.autocast(device.type, dtype=torch.float16, enabled=True):
-                        logits = member(x)
-                else:
-                    logits = member(x)
-                mean_logit = logits.float().mean(dim=0, keepdim=True) / self.temperatures[m_idx]
-                p = torch.sigmoid(mean_logit).double() * self.member_weights[m_idx]
-                combined = p if combined is None else (combined + p)
+            mean_logits = scaled_logits.mean(dim=1)
+            combined = (torch.sigmoid(mean_logits).double() * self.member_weights[:, None]).sum(
+                dim=0, keepdim=True
+            )
             out = combined.float().expand(n_imgs, -1).contiguous().cpu().numpy()
             return np.clip(out, 0.0, 1.0)
 
         if study_groups is not None:
             combined = torch.zeros((n_imgs, CLASS_NUM), dtype=torch.float64, device=device)
-            group_tensors = [torch.tensor(idxs, dtype=torch.long, device=device) for idxs in study_groups]
-            for m_idx, member in enumerate(self.members):
-                if use_autocast:
-                    with torch.autocast(device.type, dtype=torch.float16, enabled=True):
-                        logits = member(x)
+            for idxs in study_groups:
+                idx_t = torch.tensor(idxs, dtype=torch.long, device=device)
+                if idx_t.numel() == 1:
+                    probs = (
+                        torch.sigmoid(scaled_logits[:, idx_t[0], :]).double()
+                        * self.member_weights[:, None]
+                    ).sum(dim=0, keepdim=True)
                 else:
-                    logits = member(x)
-                logits_f = logits.float() / self.temperatures[m_idx]
-                weight = self.member_weights[m_idx]
-                for idx_t in group_tensors:
-                    if idx_t.numel() == 1:
-                        combined[idx_t] += torch.sigmoid(logits_f[idx_t]).double() * weight
-                    else:
-                        mean_logit = logits_f.index_select(0, idx_t).mean(dim=0, keepdim=True)
-                        p = torch.sigmoid(mean_logit).double() * weight
-                        combined.index_add_(0, idx_t, p.expand(idx_t.numel(), -1))
+                    mean_logit = scaled_logits.index_select(1, idx_t).mean(dim=1)
+                    probs = (
+                        torch.sigmoid(mean_logit).double() * self.member_weights[:, None]
+                    ).sum(dim=0, keepdim=True)
+                combined.index_add_(0, idx_t, probs.expand(idx_t.numel(), -1))
             return np.clip(combined.float().cpu().numpy(), 0.0, 1.0)
 
-        combined = None
-        for m_idx, member in enumerate(self.members):
-            if use_autocast:
-                with torch.autocast(device.type, dtype=torch.float16, enabled=True):
-                    logits = member(x)
-            else:
-                logits = member(x)
-            p = torch.sigmoid(logits.float() / self.temperatures[m_idx]).double() * self.member_weights[m_idx]
-            combined = p if combined is None else (combined + p)
+        combined = (torch.sigmoid(scaled_logits).double() * self.member_weights[:, None, None]).sum(
+            dim=0
+        )
         return np.clip(combined.float().cpu().numpy(), 0.0, 1.0)
 
 

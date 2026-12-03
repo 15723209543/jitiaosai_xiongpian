@@ -70,6 +70,10 @@ DEFAULTS = {
     "freeze_until": 0,
     "num_threads": 14,
     "max_train_studies": 0,
+    "rank_weight": 0.25,
+    "min_lr_ratio": 0.05,
+    "warmup_epochs": 2,
+    "weight_soup": True,
 }
 
 
@@ -79,18 +83,18 @@ def _auto_tune_batch_for_vram(cfg, device):
         return
     total_gb = torch.cuda.get_device_properties(0).total_memory / (1024.0 ** 3)
     eff_bs = int(cfg["batch_size"]) * max(1, int(cfg.get("grad_accum", 1)))
-    if total_gb < 10.0:
-        bs = 2
-    elif total_gb < 18.0:
+    if total_gb < 7.0:
         bs = 4
-    elif total_gb < 30.0:
+    elif total_gb < 12.0:
         bs = 8
+    elif total_gb < 24.0:
+        bs = 12
     else:
         bs = 16
     accum = max(1, round(eff_bs / bs))
     cfg["batch_size"] = bs
     cfg["grad_accum"] = accum
-    cfg["val_batch_size"] = min(int(cfg.get("val_batch_size", bs)), max(bs, 4))
+    cfg["val_batch_size"] = max(bs, 8)
     print(
         f"[auto-vram] 检测到 GPU 显存 {total_gb:.1f} GiB -> 自动匹配 batch_size={bs}, "
         f"grad_accum={accum} (等效 batch={bs * accum}；如需覆盖请手动传 --batch_size / --grad_accum)",
@@ -130,8 +134,11 @@ def main():
     ap.add_argument("--split_seed", type=int, default=None)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--image_size", type=int, default=None)
-    ap.add_argument("--loss", choices=["bce_weighted", "bce", "asl", "focal", "twoway"], default=None)
+    ap.add_argument("--loss", choices=["bce_weighted", "bce", "asl", "asl_rank", "focal", "twoway"], default=None)
     ap.add_argument("--epochs", type=int, default=None)
+    ap.add_argument("--warmup_epochs", type=int, default=None)
+    ap.add_argument("--min_lr_ratio", type=float, default=None)
+    ap.add_argument("--rank_weight", type=float, default=None)
     ap.add_argument("--batch_size", type=int, default=None)
     ap.add_argument("--grad_accum", type=int, default=None)
     ap.add_argument("--val_batch_size", type=int, default=None)
