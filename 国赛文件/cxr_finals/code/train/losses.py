@@ -124,23 +124,28 @@ class PairwiseRankingLoss(nn.Module):
 
 
 class HybridASLRankLoss(nn.Module):
-    """ASL + 成对排序损失联合优化：兼顾概率校准（PR-AUC/wF1）与全局排序（Macro-AUC）。"""
+    """ASL + 成对排序损失（+ 可选第10类互斥约束）联合优化：兼顾概率校准（PR-AUC/wF1）与全局排序（Macro-AUC）。"""
 
-    def __init__(self, gamma_neg=2.0, gamma_pos=0.0, clip=0.02, rank_weight=0.25):
+    def __init__(self, gamma_neg=2.0, gamma_pos=0.0, clip=0.02, rank_weight=0.25, disjoint_weight=0.0):
         super().__init__()
         self.asl = AsymmetricLoss(gamma_neg=gamma_neg, gamma_pos=gamma_pos, clip=clip)
         self.rank = PairwiseRankingLoss(eval_classes=9, margin=0.5, min_diff=0.25)
         self.rank_weight = float(rank_weight)
+        self.disjoint_weight = float(disjoint_weight)
 
     def forward(self, logits, targets):
-        return self.asl(logits, targets) + self.rank_weight * self.rank(logits, targets)
+        loss = self.asl(logits, targets) + self.rank_weight * self.rank(logits, targets)
+        if self.disjoint_weight > 0 and logits.shape[1] >= 10:
+            abn_target = (1.0 - targets.float()[:, 9]).clamp(0.0, 1.0)
+            max_abn_logit = logits.float()[:, :9].max(dim=1).values
+            loss = loss + self.disjoint_weight * nn.functional.binary_cross_entropy_with_logits(
+                max_abn_logit, abn_target
+            )
+        return loss
 
 
 class BankedASLRankLoss(nn.Module):
-    """CCF-A/B 多标签长尾混合损失：ASL + CVPR'23 双向排序(Two-Way) + 批内成对AUC排序 + 第10类互斥正则。
-
-    通过样本维(axis=1)与类维(axis=0)双向排序，在 micro-batch bs=4 下仍能对罕见正例提供充足且零偏置漂移的梯度。
-    """
+    """CCF-A/B 多标签长尾混合损失：ASL + 批内成对AUC排序 + 第10类互斥正则（TwoWay 可选）。"""
 
     def __init__(
         self,
@@ -149,8 +154,8 @@ class BankedASLRankLoss(nn.Module):
         clip=0.02,
         rank_weight=0.25,
         bank_size=512,
-        disjoint_weight=0.05,
-        twoway_weight=0.15,
+        disjoint_weight=0.03,
+        twoway_weight=0.0,
     ):
         super().__init__()
         self.asl = AsymmetricLoss(gamma_neg=gamma_neg, gamma_pos=gamma_pos, clip=clip)
@@ -224,6 +229,7 @@ def build_criterion(cfg, train_groups, device):
             gamma_pos=float(cfg.get("asl_gamma_pos", 0.0)),
             clip=float(cfg.get("asl_clip", 0.02)),
             rank_weight=float(cfg.get("rank_weight", 0.25)),
+            disjoint_weight=float(cfg.get("disjoint_weight", 0.0)),
         )
     if loss_name == "banked_asl_rank":
         return BankedASLRankLoss(

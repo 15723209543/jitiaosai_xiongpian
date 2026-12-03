@@ -91,6 +91,10 @@ def ensure_pretrain_weights(arch, cache_dir, pretrain_path=None):
         raise ValueError(f"不支持的主干：{arch}，可选：{sorted(BACKBONE_SPECS)}")
     spec = BACKBONE_SPECS[arch]
     path = Path(pretrain_path) if pretrain_path else (Path(cache_dir) / spec["filename"])
+    if not path.is_file() and pretrain_path is None:
+        ev_alt = Path(__file__).resolve().parent.parent / "evidence" / spec["filename"]
+        if ev_alt.is_file():
+            path = ev_alt
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".download")
