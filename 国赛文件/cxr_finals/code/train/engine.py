@@ -12,12 +12,12 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 
 from utils.data import Heartbeat, StudyDataset, collate_studies
 from train.losses import build_criterion
 from utils.metrics import evaluate_finals_metrics, search_best_gate
-from model import BACKBONE_SPECS, create_model, pool_study_logits
+from model import BACKBONE_SPECS, create_model, load_state_flexible, pool_study_logits
 
 
 def set_seed(seed):
@@ -49,8 +49,12 @@ def make_optimizer(model, head_lr, backbone_lr, weight_decay):
             name.startswith("classifier.")
             or name.startswith("head.")
             or ".classifier." in name
+            or ".head." in name
+            or "gap_fc" in name
+            or "att_convs" in name
+            or "att_scale" in name
         )
-        decay = param.ndim >= 2 and not name.endswith(".bias")
+        decay = param.ndim >= 2 and not name.endswith(".bias") and "att_scale" not in name
         groups.setdefault((is_head, decay), []).append(param)
     return torch.optim.AdamW([
         {
@@ -276,6 +280,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
     log_path = out_dir / f"{tag}_train_log.json"
     csv_path = out_dir / f"{tag}_metrics.csv"
 
+    head_type = str(cfg.get("head_type", "linear")).lower()
     if init_model_pt:
         model, pretrain_sha256 = create_model(
             arch=arch,
@@ -283,6 +288,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             dropout=float(cfg.get("dropout", 0.2)),
             pretrain_dir=pretrain_dir,
             pretrain_path=pretrain_path,
+            head_type=head_type,
         )
         init_ckpt = torch.load(str(init_model_pt), map_location="cpu", weights_only=False)
         if "members" in init_ckpt:
@@ -295,7 +301,8 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
         else:
             init_state = init_ckpt
             print(f"[init] 从权重字典 {init_model_pt} 加载继续训练", flush=True)
-        model.load_state_dict(init_state, strict=True)
+        load_mode = load_state_flexible(model, init_state)
+        print(f"[init] 权重加载模式: {load_mode} (head_type={head_type})", flush=True)
     else:
         model, pretrain_sha256 = create_model(
             arch=arch,
@@ -303,6 +310,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             dropout=float(cfg.get("dropout", 0.2)),
             pretrain_dir=pretrain_dir,
             pretrain_path=pretrain_path,
+            head_type=head_type,
         )
 
     if freeze_until > 0 and hasattr(model, "features"):
@@ -336,16 +344,65 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
     if num_workers > 0:
         loader_kw["prefetch_factor"] = 2
 
+    soft_labels_pt = cfg.get("soft_labels_pt")
+    distill_alpha = float(cfg.get("distill_alpha", 0.0) or 0.0)
+    train_groups_eff = train_groups
+    if soft_labels_pt and distill_alpha > 0:
+        soft_map = torch.load(str(soft_labels_pt), map_location="cpu", weights_only=False)
+        train_groups_eff = []
+        matched = 0
+        for g in train_groups:
+            g_copy = dict(g)
+            sp = soft_map.get(g["study"])
+            if sp is not None:
+                hard = np.asarray(g["labels"], dtype=np.float32)
+                soft = np.asarray(sp, dtype=np.float32)
+                g_copy["labels"] = ((1.0 - distill_alpha) * hard + distill_alpha * soft).astype(np.float32)
+                matched += 1
+            train_groups_eff.append(g_copy)
+        print(f"[distill] 合规自蒸馏软标签命中 {matched}/{len(train_groups)} 个训练 Study (alpha={distill_alpha})", flush=True)
+
+    balanced_power = float(cfg.get("balanced_power", 0.0) or 0.0)
+    finals_weight = float(cfg.get("finals_weight", 1.0) or 1.0)
+    sampler = None
+    shuffle_train = True
+    if balanced_power > 0 or abs(finals_weight - 1.0) > 1e-6:
+        lbl_mat = np.stack([g["labels"][:9] for g in train_groups], axis=0)
+        cls_cnt = np.maximum(lbl_mat.sum(axis=0), 1.0)
+        mean_cnt = float(cls_cnt.mean())
+        sample_w = []
+        for g in train_groups:
+            w = 1.0
+            if balanced_power > 0:
+                pos_idx = np.where(g["labels"][:9] > 0.5)[0]
+                if len(pos_idx) > 0:
+                    w = max((mean_cnt / float(cls_cnt[c])) ** balanced_power for c in pos_idx)
+                    w = min(max(w, 1.0), 3.0)
+            if abs(finals_weight - 1.0) > 1e-6 and "人工智能_决赛" in str(g["views"][0]["path"]):
+                w *= finals_weight
+            sample_w.append(w)
+        sampler = WeightedRandomSampler(
+            weights=torch.as_tensor(sample_w, dtype=torch.double),
+            num_samples=len(train_groups),
+            replacement=True,
+        )
+        shuffle_train = False
+        print(
+            f"[sampler] 启用均衡/域加权采样 (power={balanced_power}, finals_w={finals_weight}, max_w={max(sample_w):.2f})",
+            flush=True,
+        )
+
     train_loader = DataLoader(
         StudyDataset(
-            train_groups,
+            train_groups_eff,
             train=True,
             size=image_size,
             max_train_views=int(cfg.get("max_train_views", 2)),
             random_erasing_p=float(cfg.get("random_erasing", 0.0)),
         ),
         batch_size=batch_size,
-        shuffle=True,
+        shuffle=shuffle_train,
+        sampler=sampler,
         drop_last=False,
         **loader_kw,
     )
@@ -415,6 +472,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             "format": "finals_submodel_v1",
             "member_name": tag,
             "backbone": arch,
+            "head_type": head_type,
             "dropout": float(cfg.get("dropout", 0.2)),
             "image_size": image_size,
             "fold": fold_id,
@@ -473,7 +531,12 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
         hb = Heartbeat(f"fold{fold_id} ep {epoch + 1}/{epochs}", len(train_groups))
         seen, loss_sum, steps = 0, 0.0, 0
         buffer = []
+        warmup_steps = min(400, max(50, len(train_groups) // (batch_size * grad_accum * 2))) if (epoch == 0 and warmup_epochs > 0) else 0
         for images, targets, indices, signatures, _, _ in train_loader:
+            if warmup_steps > 0 and steps < warmup_steps:
+                step_scale = float(steps + 1) / float(warmup_steps)
+                for pg in optimizer.param_groups:
+                    pg["lr"] = pg["base_lr"] * factor * step_scale
             images, targets = apply_study_mixup(images, targets, indices, signatures, mixup_alpha, mixup_rng)
             buffer.append((images, targets, indices))
             if len(buffer) >= grad_accum:

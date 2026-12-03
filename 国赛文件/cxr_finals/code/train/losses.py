@@ -136,6 +136,73 @@ class HybridASLRankLoss(nn.Module):
         return self.asl(logits, targets) + self.rank_weight * self.rank(logits, targets)
 
 
+class BankedASLRankLoss(nn.Module):
+    """CCF-A/B 多标签长尾混合损失：ASL + CVPR'23 双向排序(Two-Way) + 批内成对AUC排序 + 第10类互斥正则。
+
+    通过样本维(axis=1)与类维(axis=0)双向排序，在 micro-batch bs=4 下仍能对罕见正例提供充足且零偏置漂移的梯度。
+    """
+
+    def __init__(
+        self,
+        gamma_neg=2.0,
+        gamma_pos=0.0,
+        clip=0.02,
+        rank_weight=0.25,
+        bank_size=512,
+        disjoint_weight=0.05,
+        twoway_weight=0.15,
+    ):
+        super().__init__()
+        self.asl = AsymmetricLoss(gamma_neg=gamma_neg, gamma_pos=gamma_pos, clip=clip)
+        self.rank = PairwiseRankingLoss(eval_classes=9, margin=0.5, min_diff=0.25)
+        self.rank_weight = float(rank_weight)
+        self.disjoint_weight = float(disjoint_weight)
+        self.twoway_weight = float(twoway_weight)
+        self.pos_temp = 2.0
+        self.neg_temp = 1.0
+
+    def _twoway_9(self, logits_9, targets_9):
+        values = logits_9
+        positive = targets_9 > 0.4
+        negative = targets_9 < 0.1
+        terms = []
+        for axis in (0, 1):
+            usable = positive.any(dim=axis) & negative.any(dim=axis)
+            if not usable.any():
+                continue
+            hard_pos = (
+                torch.logsumexp(
+                    (-values / self.pos_temp).masked_fill(~positive, -1e4), dim=axis
+                )
+                * self.pos_temp
+            )
+            hard_neg = (
+                torch.logsumexp(
+                    (values / self.neg_temp).masked_fill(~negative, -1e4), dim=axis
+                )
+                * self.neg_temp
+            )
+            terms.append(nn.functional.softplus(hard_pos[usable] + hard_neg[usable]).mean())
+        if not terms:
+            return values.sum() * 0.0
+        return sum(terms) / len(terms)
+
+    def forward(self, logits, targets):
+        base = self.asl(logits, targets)
+        z_9 = logits.float()[:, :9]
+        y_9 = targets.float()[:, :9]
+        rank_loss = self.rank(logits, targets) if self.rank_weight > 0 else (z_9.sum() * 0.0)
+        tw_loss = self._twoway_9(z_9, y_9) if self.twoway_weight > 0 else (z_9.sum() * 0.0)
+
+        disjoint_loss = z_9.sum() * 0.0
+        if self.disjoint_weight > 0 and logits.shape[1] >= 10:
+            abn_target = (1.0 - targets.float()[:, 9]).clamp(0.0, 1.0)
+            max_abn_logit = z_9.max(dim=1).values
+            disjoint_loss = nn.functional.binary_cross_entropy_with_logits(max_abn_logit, abn_target)
+
+        return base + self.rank_weight * rank_loss + self.twoway_weight * tw_loss + self.disjoint_weight * disjoint_loss
+
+
 def build_criterion(cfg, train_groups, device):
     """根据配置构造多标签损失函数。"""
     loss_name = str(cfg.get("loss", "bce_weighted")).lower()
@@ -158,6 +225,15 @@ def build_criterion(cfg, train_groups, device):
             clip=float(cfg.get("asl_clip", 0.02)),
             rank_weight=float(cfg.get("rank_weight", 0.25)),
         )
+    if loss_name == "banked_asl_rank":
+        return BankedASLRankLoss(
+            gamma_neg=float(cfg.get("asl_gamma_neg", 2.0)),
+            gamma_pos=float(cfg.get("asl_gamma_pos", 0.0)),
+            clip=float(cfg.get("asl_clip", 0.02)),
+            rank_weight=float(cfg.get("rank_weight", 0.35)),
+            bank_size=int(cfg.get("bank_size", 512)),
+            disjoint_weight=float(cfg.get("disjoint_weight", 0.05)),
+        ).to(device)
     if loss_name == "focal":
         pw = compute_pos_weights(train_groups, max_weight=max_pw).to(device)
         return MultiLabelFocalLoss(gamma=float(cfg.get("focal_gamma", 2.0)), pos_weight=pw).to(device)

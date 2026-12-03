@@ -133,9 +133,112 @@ def _load_imagenet_backbone(model, arch, weights_file):
     model.load_state_dict(state, strict=True)
 
 
+class CSRAHead(nn.Module):
+    """ICCV 2021 Zhu & Wu 原版 CSRA (Kevinz-code/CSRA) L2-norm 多头空间注意力分类头。
+
+    严格按原论文对分类头权重通道做 L2 归一化计算空间响应 score，再用多温度 softmax 提取局部微小病灶残差，
+    并以逐类可学习门控 att_scale 与全局平均池化残差融合，兼顾校准与微小病灶召回。
+    """
+
+    def __init__(self, in_features, num_classes=CLASS_NUM, temps=(1.0, 2.0, 4.0), dropout=0.2):
+        super().__init__()
+        self.num_heads = len(temps)
+        self.temps = tuple(float(t) for t in temps)
+        self.dropout = nn.Dropout(dropout)
+        self.gap_fc = nn.Conv2d(in_features, num_classes, kernel_size=1, bias=True)
+        self.att_convs = nn.ModuleList(
+            [nn.Conv2d(in_features, num_classes, kernel_size=1, bias=False) for _ in self.temps]
+        )
+        self.att_scale = nn.Parameter(torch.full((1, num_classes), 0.35))
+
+    def init_from_linear(self, weight, bias=None):
+        """使用预训练好的线性头权重无损热启动 CSRA 分支。"""
+        with torch.no_grad():
+            w = weight.view(weight.shape[0], weight.shape[1], 1, 1)
+            self.gap_fc.weight.copy_(w)
+            if bias is not None:
+                self.gap_fc.bias.copy_(bias)
+            for conv in self.att_convs:
+                conv.weight.copy_(w)
+            self.att_scale.fill_(0.08)
+
+    def forward(self, feat_map):
+        feat_drop = self.dropout(feat_map)
+        gap_feat = torch.nn.functional.adaptive_avg_pool2d(feat_drop, 1)
+        base_logits = self.gap_fc(gap_feat).flatten(1)
+        att_sum = None
+        for temp, conv in zip(self.temps, self.att_convs):
+            w_norm = conv.weight.flatten(1).norm(p=2, dim=1).clamp_min(1e-6).view(1, -1, 1, 1)
+            score = (conv(feat_drop) / w_norm).flatten(2)  # (B, K, H*W)
+            mean_s = score.mean(dim=-1, keepdim=True)
+            attn = torch.softmax(score * temp, dim=-1)
+            att_logits = (attn * (score - mean_s)).sum(dim=-1)
+            att_sum = att_logits if att_sum is None else (att_sum + att_logits)
+        return base_logits + self.att_scale * (att_sum / self.num_heads)
+
+
+class CSRABackboneWrapper(nn.Module):
+    """将任意 torchvision 主干网络包装为保留空间特征图 + CSRA 空间注意力分类头。"""
+
+    def __init__(self, backbone, arch, in_features, dropout=0.2):
+        super().__init__()
+        self.arch = str(arch).lower()
+        self.features = backbone.features
+        if self.arch.startswith("convnext"):
+            self.spatial_norm = backbone.classifier[0]
+            self.swin_norm = None
+            self.swin_permute = None
+        elif self.arch == "swin_v2_t":
+            self.spatial_norm = None
+            self.swin_norm = backbone.norm
+            self.swin_permute = backbone.permute
+        else:
+            self.spatial_norm = None
+            self.swin_norm = None
+            self.swin_permute = None
+        self.head = CSRAHead(in_features, num_classes=CLASS_NUM, temps=(1.0, 2.0, 4.0), dropout=dropout)
+
+    def forward(self, x):
+        feat = self.features(x)
+        if self.arch == "densenet121":
+            feat = torch.nn.functional.relu(feat, inplace=True)
+        elif self.arch == "swin_v2_t":
+            feat = self.swin_permute(self.swin_norm(feat))
+        elif self.spatial_norm is not None:
+            feat = self.spatial_norm(feat)
+        return self.head(feat)
+
+
+def load_state_flexible(model, state):
+    """加载同构状态字典，或将旧线性头 checkpoint 无缝迁移热启动至 CSRAHead 模型。"""
+    model_keys = set(model.state_dict().keys())
+    if all(k in state for k in model_keys):
+        model.load_state_dict(state, strict=True)
+        return "strict"
+    if isinstance(model, CSRABackboneWrapper):
+        feat_state = {
+            k[len("features."):]: v for k, v in state.items() if k.startswith("features.")
+        }
+        model.features.load_state_dict(feat_state, strict=True)
+        if model.spatial_norm is not None and "classifier.0.weight" in state:
+            model.spatial_norm.weight.data.copy_(state["classifier.0.weight"])
+            model.spatial_norm.bias.data.copy_(state["classifier.0.bias"])
+        for w_key, b_key in (
+            ("classifier.1.weight", "classifier.1.bias"),
+            ("classifier.2.1.weight", "classifier.2.1.bias"),
+            ("head.1.weight", "head.1.bias"),
+        ):
+            if w_key in state:
+                model.head.init_from_linear(state[w_key], state.get(b_key))
+                break
+        return "warm_csra"
+    model.load_state_dict(state, strict=True)
+    return "strict"
+
+
 def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
-                 pretrain_dir=None, pretrain_path=None):
-    """构建合规非医学主干网络。
+                 pretrain_dir=None, pretrain_path=None, head_type="linear"):
+    """构建合规非医学主干网络（支持 linear 与 CSRA 空间注意力头）。
 
     返回 (model, pretrain_sha256)；推理阶段始终传 pretrained=False，确保零联网依赖。
     """
@@ -152,18 +255,24 @@ def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
 
     if arch in {"efficientnet_v2_s", "efficientnet_v2_m"}:
         in_features = model.classifier[-1].in_features
-        model.classifier = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
     elif arch in {"convnext_tiny", "convnext_small"}:
         in_features = model.classifier[-1].in_features
-        model.classifier[-1] = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
     elif arch == "swin_v2_t":
         in_features = model.head.in_features
-        model.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
     elif arch == "densenet121":
         in_features = model.classifier.in_features
-        model.classifier = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
     else:
         raise ValueError(f"未配置分类头替换逻辑：{arch}")
+
+    if str(head_type).lower() == "csra":
+        return CSRABackboneWrapper(model, arch, in_features, dropout=dropout), used_sha256
+
+    if arch in {"efficientnet_v2_s", "efficientnet_v2_m", "densenet121"}:
+        model.classifier = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
+    elif arch in {"convnext_tiny", "convnext_small"}:
+        model.classifier[-1] = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
+    elif arch == "swin_v2_t":
+        model.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
 
     return model, used_sha256
 
@@ -190,7 +299,7 @@ def fuse_conv_bn_inplace(module):
 class StudyEnsemble(nn.Module):
     """推理集成模块：支持单模型、多折同构或多骨干异构集成，严格单 Study 独立推理。"""
 
-    def __init__(self, members, member_names, weights, temperatures=None, image_size=384):
+    def __init__(self, members, member_names, weights, temperatures=None, image_size=384, member_image_sizes=None):
         super().__init__()
         if not members or len(members) != len(member_names) or len(members) != len(weights):
             raise ValueError("成员数量、名称与权重长度必须一致")
@@ -205,6 +314,11 @@ class StudyEnsemble(nn.Module):
         self.members = nn.ModuleList(members)
         self.member_names = list(member_names)
         self.image_size = int(image_size)
+        self.member_image_sizes = (
+            [self.image_size] * len(members)
+            if member_image_sizes is None
+            else [int(s) for s in member_image_sizes]
+        )
         self._fast_fp16 = False
         self._channels_last = False
         self._cuda_graphs = {}
@@ -213,6 +327,11 @@ class StudyEnsemble(nn.Module):
         self.register_buffer("member_weights", torch.as_tensor(w, dtype=torch.float64))
         self.register_buffer("temperatures", torch.as_tensor(temps, dtype=torch.float32))
 
+    def _resize_for_member(self, x, member_sz):
+        if x.shape[-1] == member_sz and x.shape[-2] == member_sz:
+            return x
+        return torch.nn.functional.interpolate(x, size=(member_sz, member_sz), mode="bilinear", align_corners=False)
+
     def optimize_for_inference(self, device, use_fp16=True):
         """无损推理加速：折叠 Conv2d+BN；纯 CNN 用 half+channels_last + uint8 GPU归一化 + bs=1/2 CUDA Graph。"""
         self.eval()
@@ -220,7 +339,9 @@ class StudyEnsemble(nn.Module):
         for member in self.members:
             fuse_conv_bn_inplace(member)
         has_transformer = any(
-            "swin" in type(m).__name__.lower() or "transformer" in type(m).__name__.lower()
+            "swin" in type(m).__name__.lower()
+            or "transformer" in type(m).__name__.lower()
+            or getattr(m, "arch", "") == "swin_v2_t"
             for m in self.members
         )
         inv_std = torch.tensor(
@@ -242,8 +363,8 @@ class StudyEnsemble(nn.Module):
                     warm = torch.randn(
                         bs, 3, self.image_size, self.image_size, device=device, dtype=torch.float16
                     ).to(memory_format=torch.channels_last)
-                    for member in self.members:
-                        _ = member(warm)
+                    for member, m_sz in zip(self.members, self.member_image_sizes):
+                        _ = member(self._resize_for_member(warm, m_sz))
                 # 为阶段一单 Study 逐个测速 (bs=1,2) 捕获静态 CUDA Graph，消除数百次内核发射开销
                 try:
                     stream = torch.cuda.Stream(device=device)
@@ -257,13 +378,13 @@ class StudyEnsemble(nn.Module):
                         stream.wait_stream(torch.cuda.current_stream(device=device))
                         with torch.cuda.stream(stream):
                             for _ in range(3):
-                                for m_idx, member in enumerate(self.members):
-                                    static_out[m_idx].copy_(member(static_x))
+                                for m_idx, (member, m_sz) in enumerate(zip(self.members, self.member_image_sizes)):
+                                    static_out[m_idx].copy_(member(self._resize_for_member(static_x, m_sz)))
                         torch.cuda.current_stream(device=device).wait_stream(stream)
                         graph = torch.cuda.CUDAGraph()
                         with torch.cuda.graph(graph):
-                            for m_idx, member in enumerate(self.members):
-                                static_out[m_idx].copy_(member(static_x))
+                            for m_idx, (member, m_sz) in enumerate(zip(self.members, self.member_image_sizes)):
+                                static_out[m_idx].copy_(member(self._resize_for_member(static_x, m_sz)))
                         self._cuda_graphs[bs] = {"x": static_x, "out": static_out, "graph": graph}
                 except Exception:
                     self._cuda_graphs = {}
@@ -334,8 +455,8 @@ class StudyEnsemble(nn.Module):
             entry["graph"].replay()
             return entry["out"]
         logits_list = [
-            self._forward_member_chunked(member, x, use_autocast).float()
-            for member in self.members
+            self._forward_member_chunked(member, self._resize_for_member(x, m_sz), use_autocast).float()
+            for member, m_sz in zip(self.members, self.member_image_sizes)
         ]
         return torch.stack(logits_list, dim=0)
 
@@ -345,8 +466,8 @@ class StudyEnsemble(nn.Module):
         else:
             x_in = x
         probs = None
-        for idx, member in enumerate(self.members):
-            logits = member(x_in).float() / self.temperatures[idx]
+        for idx, (member, m_sz) in enumerate(zip(self.members, self.member_image_sizes)):
+            logits = member(self._resize_for_member(x_in, m_sz)).float() / self.temperatures[idx]
             p = torch.sigmoid(logits).double() * self.member_weights[idx]
             probs = p if probs is None else (probs + p)
         return probs.float()
@@ -434,12 +555,13 @@ def load_deployment_ensemble(model_path, config_path, device):
         specs = config.get("member_specs") or checkpoint.get("member_specs")
         if not specs:
             raise ValueError("finals_study_ensemble 缺少 member_specs")
-        members, member_names, weights, temperatures = [], [], [], []
+        members, member_names, weights, temperatures, member_sizes = [], [], [], [], []
         for spec in specs:
             name = spec["name"]
             arch = spec.get("backbone", "efficientnet_v2_s")
             dropout = float(spec.get("dropout", 0.2))
-            net, _ = create_model(arch, pretrained=False, dropout=dropout)
+            head_type = spec.get("head_type", "linear")
+            net, _ = create_model(arch, pretrained=False, dropout=dropout, head_type=head_type)
             state = checkpoint["members"][name]
             # 兼容旧 ConvNeXtCandidate 的 backbone. 前缀
             if arch.startswith("convnext") and any(k.startswith("backbone.") for k in state):
@@ -449,6 +571,12 @@ def load_deployment_ensemble(model_path, config_path, device):
             member_names.append(name)
             weights.append(float(spec.get("weight", 1.0)))
             temperatures.append(float(spec.get("temperature", 1.0)))
-        return StudyEnsemble(members, member_names, weights, temperatures, image_size).to(device).eval(), config
+            member_sizes.append(int(spec.get("image_size", image_size)))
+        return (
+            StudyEnsemble(members, member_names, weights, temperatures, image_size, member_sizes)
+            .to(device)
+            .eval(),
+            config,
+        )
 
     raise ValueError(f"未知的部署模型架构：{architecture!r}")

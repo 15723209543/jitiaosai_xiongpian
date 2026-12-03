@@ -134,9 +134,11 @@ def main():
         )
         loaded_groups.append((gname, ckpts, temps, labels_map, probs_map))
 
-    if len(all_image_sizes) != 1:
-        raise SystemExit(f"所有融合模型的 image_size 必须一致，当前：{all_image_sizes}")
-    image_size = all_image_sizes.pop()
+    if not all_image_sizes:
+        raise SystemExit("未检测到有效的 image_size")
+    image_size = max(all_image_sizes)
+    if len(all_image_sizes) > 1:
+        print(f"[多分辨率融合] 检测到混合分辨率 {sorted(all_image_sizes)} -> 推理输入采用 {image_size}px（其余成员在 GPU 自动重采样）")
 
     # 计算所有组共有的 OOF Study（保证严格同样本对齐对比与融合）
     common_sids = sorted(set.intersection(*(set(g[4].keys()) for g in loaded_groups)))
@@ -200,6 +202,8 @@ def main():
                     "name": name,
                     "group": gname,
                     "backbone": ck.get("backbone", "efficientnet_v2_s"),
+                    "head_type": ck.get("head_type", "linear"),
+                    "image_size": int(ck.get("image_size", image_size)),
                     "dropout": float(ck.get("dropout", 0.2)),
                     "weight": round(float(per_member_w), 6),
                     "temperature": float(temp),

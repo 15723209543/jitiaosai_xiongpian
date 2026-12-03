@@ -51,8 +51,8 @@ else:
 # ======================================================================
 USE_FP16 = True          # CUDA 上启用 fp16 混合精度加速; CPU 自动退化为 fp32
 NUM_CLASSES = 10         # 多标签类别数（1-10）; 第 10 类不参与评分但必须提交
-IMAGE_SIZE = 384         # 推理输入分辨率（必须与训练时一致）
-GATE_THRESHOLD = 0.5     # 全局 F1 二值化阈值, 写入 Gate 列首行
+IMAGE_SIZE = 448         # 推理输入分辨率（必须与训练时一致）
+GATE_THRESHOLD = 0.505   # 全局 F1 二值化阈值, 写入 Gate 列首行
 STUDY_AGG = "mean"       # study 级多图聚合方式: "mean"（均值, 推荐）或 "max"（取最大）
 WRITE_GATE = True        # 是否输出 Gate 列; 判分脚本支持该列
 COST_STUDIES = 100       # 阶段一正式计时 study 数（batch=1 串行, study 内多图合并一次前向）
