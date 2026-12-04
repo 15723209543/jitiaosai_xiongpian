@@ -54,25 +54,37 @@ def cast_state_dict_fp16(state_dict):
 
 
 def build_group_oof(ckpts, temps):
-    """汇总同一架构组（例如某主干的 3 折）的折外预测字典 {study_id: (label, prob)}。"""
-    study_probs, study_cnt, study_labels = {}, {}, {}
+    """汇总同一架构组（例如某主干的 3 折）的折外预测字典，返回 (labels, probs, logits)。"""
+    study_probs, study_logits, study_cnt, study_labels = {}, {}, {}, {}
     for ckpt, temp in zip(ckpts, temps):
         val_ids = ckpt.get("val_study_ids") or []
         val_labels = ckpt.get("val_labels")
         val_logits = ckpt.get("best_val_logits")
         val_probs = ckpt.get("best_val_probs")
-        probs = sigmoid_np(val_logits / temp) if val_logits is not None else np.asarray(val_probs, dtype=np.float64)
-        for sid, lbl, prob in zip(val_ids, val_labels, probs):
+        if val_logits is not None:
+            logits = np.asarray(val_logits, dtype=np.float64) / temp
+            probs = sigmoid_np(logits)
+        else:
+            probs = np.asarray(val_probs, dtype=np.float64)
+            p_clip = np.clip(probs, 1e-6, 1.0 - 1e-6)
+            logits = np.log(p_clip / (1.0 - p_clip))
+        for sid, lbl, prob, logit in zip(val_ids, val_labels, probs, logits):
             if sid in study_labels and not np.array_equal(study_labels[sid], lbl):
                 raise ValueError(f"不同折中同一 Study 标签冲突：{sid}")
             study_labels[sid] = lbl
             if sid not in study_probs:
                 study_probs[sid] = prob.copy()
+                study_logits[sid] = logit.copy()
                 study_cnt[sid] = 1
             else:
                 study_probs[sid] += prob
+                study_logits[sid] += logit
                 study_cnt[sid] += 1
-    return study_labels, {s: study_probs[s] / study_cnt[s] for s in study_probs}
+    return (
+        study_labels,
+        {s: study_probs[s] / study_cnt[s] for s in study_probs},
+        {s: study_logits[s] / study_cnt[s] for s in study_logits},
+    )
 
 
 def main():
@@ -88,6 +100,10 @@ def main():
                     help="在各子模型自身隔离验证折上拟合标量温度校准参数 T")
     ap.add_argument("--save_fp16", action="store_true",
                     help="以 FP16 存盘 model.pt（推荐，可减半文件体积，轻松 ≤ 500MB）")
+    ap.add_argument("--ensemble_agg", choices=["prob_mean", "logit_mean"], default="prob_mean",
+                    help="成员融合方式：prob_mean（概率加权，默认）或 logit_mean（温度校准 logit 加权后再 sigmoid）")
+    ap.add_argument("--study_max_alpha", type=float, default=0.0,
+                    help="单 Study 多视图混合池化系数：(1-a)*mean + a*max（默认 0.0）")
     ap.add_argument("--export_dir", default=None,
                     help="导出 model.pt 与 config.json 的目标目录（不传则仅打印 OOF 评估）")
     args = ap.parse_args()
@@ -121,7 +137,7 @@ def main():
                 print(f"[temp] {gname}/{ck.get('member_name', p.stem)}: T={t} (val NLL={nll:.5f})")
             ckpts.append(ck)
             temps.append(t)
-        labels_map, probs_map = build_group_oof(ckpts, temps)
+        labels_map, probs_map, logits_map = build_group_oof(ckpts, temps)
         sids = sorted(probs_map.keys())
         y_true = np.stack([labels_map[s] for s in sids], axis=0)
         y_prob = np.stack([probs_map[s] for s in sids], axis=0)
@@ -132,7 +148,7 @@ def main():
             f"Main={gm['main_score']:.6f} (AUC={gm['macro_auc']:.6f}, AP={gm['macro_pr_auc']:.6f}) | "
             f"wF1@0.5={gm['weighted_f1']:.6f}, best@{g_gate}={g_f1:.6f}"
         )
-        loaded_groups.append((gname, ckpts, temps, labels_map, probs_map))
+        loaded_groups.append((gname, ckpts, temps, labels_map, probs_map, logits_map))
 
     if not all_image_sizes:
         raise SystemExit("未检测到有效的 image_size")
@@ -148,6 +164,10 @@ def main():
     group_prob_arrays = [
         np.stack([g[4][s] for s in common_sids], axis=0) for g in loaded_groups
     ]
+    group_logit_arrays = [
+        np.stack([g[5][s] for s in common_sids], axis=0) for g in loaded_groups
+    ]
+    search_arrays = group_logit_arrays if args.ensemble_agg == "logit_mean" else group_prob_arrays
 
     if args.group_weights is not None:
         if len(args.group_weights) != len(loaded_groups):
@@ -155,12 +175,16 @@ def main():
         gw = np.asarray(args.group_weights, dtype=np.float64)
         gw = (gw / gw.sum()).tolist()
     elif args.search_weights and len(loaded_groups) > 1:
-        gw, _ = search_ensemble_weights(y_true_common, group_prob_arrays)
-        print(f"[权重搜索] OOF 最优组融合权重: {dict(zip([g[0] for g in loaded_groups], gw))}")
+        gw, _ = search_ensemble_weights(y_true_common, search_arrays, agg=args.ensemble_agg)
+        print(f"[权重搜索] OOF 最优组融合权重 ({args.ensemble_agg}): {dict(zip([g[0] for g in loaded_groups], gw))}")
     else:
         gw = [1.0 / len(loaded_groups)] * len(loaded_groups)
 
-    blended_oof = sum(w * arr for w, arr in zip(gw, group_prob_arrays))
+    blended_oof = (
+        sigmoid_np(sum(w * arr for w, arr in zip(gw, group_logit_arrays)))
+        if args.ensemble_agg == "logit_mean"
+        else sum(w * arr for w, arr in zip(gw, group_prob_arrays))
+    )
     m05 = evaluate_finals_metrics(y_true_common, blended_oof, gate=0.5)
     best_gate, best_f1 = search_best_gate(y_true_common, blended_oof)
 
@@ -183,7 +207,7 @@ def main():
     export_dir.mkdir(parents=True, exist_ok=True)
     members, member_specs = {}, []
     used_names = set()
-    for (gname, ckpts, temps, _, _), g_weight in zip(loaded_groups, gw):
+    for (gname, ckpts, temps, _, _, _), g_weight in zip(loaded_groups, gw):
         if g_weight <= 0:
             continue
         per_member_w = g_weight / len(ckpts)
@@ -245,6 +269,8 @@ def main():
         "precision": "FP16",
         "saved_dtype": "float16" if args.save_fp16 else "float32",
         "study_agg": "logit_mean_then_sigmoid",
+        "ensemble_agg": args.ensemble_agg,
+        "study_max_alpha": float(args.study_max_alpha),
         "gate_threshold": best_gate,
         "member_specs": member_specs,
         "oof_summary": {

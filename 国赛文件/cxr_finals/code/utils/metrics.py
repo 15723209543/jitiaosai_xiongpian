@@ -156,11 +156,17 @@ def fit_temperature_scaling(y_true, logits, eval_classes=EVAL_CLASS_NUM):
     return best_t, best_nll
 
 
-def search_ensemble_weights(y_true, prob_list, n_trials=400, seed=2026):
+def search_ensemble_weights(y_true, arr_list, n_trials=400, seed=2026, agg="prob_mean"):
     """在严格 OOF 预测上搜索最大化国赛主指标 (0.5*AUC + 0.5*PR-AUC) 的非负归一化融合权重。"""
-    k = len(prob_list)
+    k = len(arr_list)
+    def _to_prob(x):
+        if agg == "logit_mean":
+            x = np.clip(x, -40.0, 40.0)
+            return 1.0 / (1.0 + np.exp(-x))
+        return x
+
     if k == 1:
-        m = evaluate_finals_metrics(y_true, prob_list[0])
+        m = evaluate_finals_metrics(y_true, _to_prob(arr_list[0]))
         return [1.0], m["main_score"]
 
     # 候选包含等权、单模型、两两等权、2 模型精网格及随机 Dirichlet 采样
@@ -178,11 +184,11 @@ def search_ensemble_weights(y_true, prob_list, n_trials=400, seed=2026):
             w = rng.dirichlet(np.ones(k, dtype=np.float64))
             candidates.append(w)
 
-    stacked = np.stack([np.asarray(p, dtype=np.float64) for p in prob_list], axis=0)  # (K, N, 10)
+    stacked = np.stack([np.asarray(p, dtype=np.float64) for p in arr_list], axis=0)  # (K, N, 10)
     best_w = candidates[0]
     best_score = -1.0
     for w in candidates:
-        blended = np.tensordot(w, stacked, axes=(0, 0))
+        blended = _to_prob(np.tensordot(w, stacked, axes=(0, 0)))
         score = evaluate_finals_metrics(y_true, blended)["main_score"]
         if score > best_score + 1e-12:
             best_score = score

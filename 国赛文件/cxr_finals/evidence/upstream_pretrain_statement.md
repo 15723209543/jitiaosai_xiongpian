@@ -35,3 +35,15 @@
 - **官方 Model Card / 论文来源**：
   - Torchvision 官方文档：https://docs.pytorch.org/vision/main/models/generated/torchvision.models.convnext_small.html
   - Zhuang Liu et al. *A ConvNet for the 2020s*. CVPR 2022 (arXiv:2201.03545), Section 2 & Table 1.
+
+## 4. 所用预训练模型与版本（主干四：EfficientNetV2-M）
+- **模型名称**：EfficientNetV2-M（`torchvision.models.efficientnet_v2_m`，权重标识 `EfficientNet_V2_M_Weights.IMAGENET1K_V1`）
+- **来源框架与版本**：PyTorch / torchvision `v0.25.0`（官方公开仓库）
+- **公网直链**：`https://download.pytorch.org/models/efficientnet_v2_m-dc08266a.pth`
+- **文件哈希（SHA-256）**：`dc08266a3779e28992d6a42528a32453f6361d0e4e247b5f20f45e13e7add499`
+- **本地核验文件**：`evidence/efficientnet_v2_m-dc08266a.pth`（218,114,489 Bytes，仅用于上游来源核验，不参与最终测试集推理）
+- **开源许可证**：BSD-3-Clause（全文见 `licenses/torchvision_BSD-3-Clause.txt`），允许赛事使用与再分发，非 gated 模型，非 NC 限制协议。
+- **上游预训练主数据集**：**ImageNet-1K**（ILSVRC 2012 通用自然图像分类数据集，1,000 类日常物体自然图像，**非医学影像、非医学文献、非医学数据库**）。
+- **官方 Model Card / 论文来源**：
+  - Torchvision 官方文档：https://docs.pytorch.org/vision/main/models/generated/torchvision.models.efficientnet_v2_m.html
+  - Mingxing Tan, Quoc V. Le. *EfficientNetV2: Smaller Models and Faster Training*. ICML 2021 (arXiv:2104.00298), Section 4.

@@ -303,7 +303,9 @@ def fuse_conv_bn_inplace(module):
 class StudyEnsemble(nn.Module):
     """推理集成模块：支持单模型、多折同构或多骨干异构集成，严格单 Study 独立推理。"""
 
-    def __init__(self, members, member_names, weights, temperatures=None, image_size=384, member_image_sizes=None):
+    def __init__(self, members, member_names, weights, temperatures=None, image_size=384,
+                 member_image_sizes=None, ensemble_agg="prob_mean", class_weights=None,
+                 study_max_alpha=0.0):
         super().__init__()
         if not members or len(members) != len(member_names) or len(members) != len(weights):
             raise ValueError("成员数量、名称与权重长度必须一致")
@@ -323,6 +325,12 @@ class StudyEnsemble(nn.Module):
             if member_image_sizes is None
             else [int(s) for s in member_image_sizes]
         )
+        self.ensemble_agg = str(ensemble_agg or "prob_mean").lower()
+        if self.ensemble_agg not in {"prob_mean", "logit_mean"}:
+            raise ValueError(f"不支持的 ensemble_agg: {self.ensemble_agg!r}")
+        self.study_max_alpha = float(study_max_alpha or 0.0)
+        if not 0.0 <= self.study_max_alpha <= 1.0:
+            raise ValueError(f"study_max_alpha 应在 [0, 1]，实际 {self.study_max_alpha}")
         self._fast_fp16 = False
         self._channels_last = False
         self._cuda_graphs = {}
@@ -330,6 +338,14 @@ class StudyEnsemble(nn.Module):
         self._gpu_neg_mean = None
         self.register_buffer("member_weights", torch.as_tensor(w, dtype=torch.float64))
         self.register_buffer("temperatures", torch.as_tensor(temps, dtype=torch.float32))
+        if class_weights is not None:
+            cw = np.asarray(class_weights, dtype=np.float64)
+            if cw.shape != (len(members), CLASS_NUM):
+                raise ValueError(f"class_weights 形状应为 {(len(members), CLASS_NUM)}, 实际 {cw.shape}")
+            cw = cw / np.maximum(cw.sum(axis=0, keepdims=True), 1e-12)
+            self.register_buffer("class_member_weights", torch.as_tensor(cw, dtype=torch.float64))
+        else:
+            self.class_member_weights = None
 
     def _resize_for_member(self, x, member_sz):
         if x.shape[-1] == member_sz and x.shape[-2] == member_sz:
@@ -464,21 +480,54 @@ class StudyEnsemble(nn.Module):
         ]
         return torch.stack(logits_list, dim=0)
 
+    def _combine_members(self, scaled_study_logits):
+        """将 (num_members, [N,] CLASS_NUM) 的成员尺度化 logits 融合为 ([N,] CLASS_NUM) 概率。"""
+        w = (
+            self.class_member_weights
+            if self.class_member_weights is not None
+            else self.member_weights.unsqueeze(1)
+        )
+        if scaled_study_logits.dim() == 3:
+            w = w.unsqueeze(1)
+        if self.ensemble_agg == "logit_mean":
+            return torch.sigmoid((scaled_study_logits.double() * w).sum(dim=0))
+        return (torch.sigmoid(scaled_study_logits).double() * w).sum(dim=0)
+
     def forward(self, x):
         if self._fast_fp16 and x.device.type == "cuda":
             x_in = x.to(dtype=torch.float16, memory_format=torch.channels_last)
         else:
             x_in = x
-        probs = None
-        for idx, (member, m_sz) in enumerate(zip(self.members, self.member_image_sizes)):
-            logits = member(self._resize_for_member(x_in, m_sz)).float() / self.temperatures[idx]
-            p = torch.sigmoid(logits).double() * self.member_weights[idx]
-            probs = p if probs is None else (probs + p)
-        return probs.float()
+        logits_list = [
+            member(self._resize_for_member(x_in, m_sz)).float() / self.temperatures[idx]
+            for idx, (member, m_sz) in enumerate(zip(self.members, self.member_image_sizes))
+        ]
+        return self._combine_members(torch.stack(logits_list, dim=0)).float()
+
+    def _pool_single_study_probs(self, study_scaled_logits):
+        """对单个 Study 的 (M, V, CLASS_NUM) logits 做视图融合与成员融合，输出 (1, CLASS_NUM)。"""
+        if study_scaled_logits.shape[1] == 1:
+            return self._combine_members(study_scaled_logits[:, 0, :]).unsqueeze(0)
+        if self.study_max_alpha <= 0.0:
+            return self._combine_members(study_scaled_logits.mean(dim=1)).unsqueeze(0)
+        if self.ensemble_agg == "logit_mean":
+            w = (
+                self.class_member_weights
+                if self.class_member_weights is not None
+                else self.member_weights.unsqueeze(1)
+            ).unsqueeze(1)
+            img_z = (study_scaled_logits.double() * w).sum(dim=0)
+            agg_z = (1.0 - self.study_max_alpha) * img_z.mean(dim=0) + self.study_max_alpha * img_z.max(dim=0).values
+            return torch.sigmoid(agg_z).unsqueeze(0)
+        agg = (
+            (1.0 - self.study_max_alpha) * study_scaled_logits.mean(dim=1)
+            + self.study_max_alpha * study_scaled_logits.max(dim=1).values
+        )
+        return self._combine_members(agg).unsqueeze(0)
 
     @torch.inference_mode()
     def predict_batch_probs(self, batch, device, use_fp16=True, meta_rows=None):
-        """国赛 predict_and_cost.py 专用批推理入口（严格单 Study 内 logit 平均，零跨 Study 信息流）。"""
+        """国赛 predict_and_cost.py 专用批推理入口（严格单 Study 内视图融合，零跨 Study 信息流）。"""
         fast_fp16 = self._fast_fp16 and device.type == "cuda"
         x = self._prepare_input(batch, device, fast_fp16)
         n_imgs = x.shape[0]
@@ -502,10 +551,7 @@ class StudyEnsemble(nn.Module):
                     study_groups = list(group_map.values())
 
         if single_study:
-            mean_logits = scaled_logits.mean(dim=1)
-            combined = (torch.sigmoid(mean_logits).double() * self.member_weights[:, None]).sum(
-                dim=0, keepdim=True
-            )
+            combined = self._pool_single_study_probs(scaled_logits)
             out = combined.float().expand(n_imgs, -1).contiguous().cpu().numpy()
             return np.clip(out, 0.0, 1.0)
 
@@ -513,22 +559,11 @@ class StudyEnsemble(nn.Module):
             combined = torch.zeros((n_imgs, CLASS_NUM), dtype=torch.float64, device=device)
             for idxs in study_groups:
                 idx_t = torch.tensor(idxs, dtype=torch.long, device=device)
-                if idx_t.numel() == 1:
-                    probs = (
-                        torch.sigmoid(scaled_logits[:, idx_t[0], :]).double()
-                        * self.member_weights[:, None]
-                    ).sum(dim=0, keepdim=True)
-                else:
-                    mean_logit = scaled_logits.index_select(1, idx_t).mean(dim=1)
-                    probs = (
-                        torch.sigmoid(mean_logit).double() * self.member_weights[:, None]
-                    ).sum(dim=0, keepdim=True)
+                probs = self._pool_single_study_probs(scaled_logits.index_select(1, idx_t))
                 combined.index_add_(0, idx_t, probs.expand(idx_t.numel(), -1))
             return np.clip(combined.float().cpu().numpy(), 0.0, 1.0)
 
-        combined = (torch.sigmoid(scaled_logits).double() * self.member_weights[:, None, None]).sum(
-            dim=0
-        )
+        combined = self._combine_members(scaled_logits)
         return np.clip(combined.float().cpu().numpy(), 0.0, 1.0)
 
 
@@ -542,6 +577,9 @@ def load_deployment_ensemble(model_path, config_path, device):
     checkpoint = torch.load(model_path, map_location="cpu", weights_only=True)
     architecture = checkpoint.get("architecture")
     image_size = int(config.get("image_size", checkpoint.get("image_size", 384)))
+    ensemble_agg = config.get("ensemble_agg", "prob_mean")
+    class_weights = config.get("class_member_weights")
+    study_max_alpha = float(config.get("study_max_alpha", 0.0) or 0.0)
 
     if architecture in {"efficientnet_v2_s_study_triple", "efficientnet_v2_s_study_pair"}:
         default_names = ("D1", "D2", "E1") if architecture.endswith("triple") else ("D1", "D2")
@@ -553,7 +591,11 @@ def load_deployment_ensemble(model_path, config_path, device):
             net, _ = create_model("efficientnet_v2_s", pretrained=False)
             net.load_state_dict(checkpoint["members"][name], strict=True)
             members.append(net)
-        return StudyEnsemble(members, member_names, weights, temperatures, image_size).to(device).eval(), config
+        return StudyEnsemble(
+            members, member_names, weights, temperatures, image_size,
+            ensemble_agg=ensemble_agg, class_weights=class_weights,
+            study_max_alpha=study_max_alpha,
+        ).to(device).eval(), config
 
     if architecture == "finals_study_ensemble":
         specs = config.get("member_specs") or checkpoint.get("member_specs")
@@ -577,7 +619,11 @@ def load_deployment_ensemble(model_path, config_path, device):
             temperatures.append(float(spec.get("temperature", 1.0)))
             member_sizes.append(int(spec.get("image_size", image_size)))
         return (
-            StudyEnsemble(members, member_names, weights, temperatures, image_size, member_sizes)
+            StudyEnsemble(
+                members, member_names, weights, temperatures, image_size, member_sizes,
+                ensemble_agg=ensemble_agg, class_weights=class_weights,
+                study_max_alpha=study_max_alpha,
+            )
             .to(device)
             .eval(),
             config,
