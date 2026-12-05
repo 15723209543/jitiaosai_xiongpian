@@ -71,16 +71,22 @@ DEFAULTS = {
     "num_threads": 14,
     "max_train_studies": 0,
     "rank_weight": 0.25,
+    "ap_weight": 0.20,
     "min_lr_ratio": 0.05,
     "warmup_epochs": 2,
     "weight_soup": True,
     "head_type": "linear",
+    "drop_path": None,
+    "aug_strength": "default",
     "balanced_power": 0.0,
     "finals_weight": 1.0,
     "bank_size": 512,
     "disjoint_weight": 0.05,
     "soft_labels_pt": None,
     "distill_alpha": 0.0,
+    "teacher_logits_pt": None,
+    "kd_weight": 0.0,
+    "kd_temp": 2.0,
 }
 
 
@@ -137,22 +143,28 @@ def main():
     # 允许通过命令行覆盖配置文件中的任意关键超参
     ap.add_argument("--run_name", default=None)
     ap.add_argument("--arch", choices=sorted(BACKBONE_SPECS.keys()), default=None)
-    ap.add_argument("--head_type", choices=["linear", "csra"], default=None)
+    ap.add_argument("--head_type", choices=["linear", "csra", "mldecoder"], default=None)
     ap.add_argument("--n_folds", type=int, default=None)
     ap.add_argument("--split_seed", type=int, default=None)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--image_size", type=int, default=None)
-    ap.add_argument("--loss", choices=["bce_weighted", "bce", "asl", "asl_rank", "banked_asl_rank", "focal", "twoway"], default=None)
+    ap.add_argument("--loss", choices=["bce_weighted", "bce", "asl", "asl_rank", "banked_asl_rank", "banked_ap_rank", "focal", "twoway"], default=None)
     ap.add_argument("--epochs", type=int, default=None)
     ap.add_argument("--warmup_epochs", type=int, default=None)
     ap.add_argument("--min_lr_ratio", type=float, default=None)
     ap.add_argument("--rank_weight", type=float, default=None)
+    ap.add_argument("--ap_weight", type=float, default=None)
+    ap.add_argument("--drop_path", type=float, default=None)
+    ap.add_argument("--aug_strength", choices=["default", "strong"], default=None)
     ap.add_argument("--balanced_power", type=float, default=None)
     ap.add_argument("--finals_weight", type=float, default=None)
     ap.add_argument("--bank_size", type=int, default=None)
     ap.add_argument("--disjoint_weight", type=float, default=None)
     ap.add_argument("--soft_labels_pt", default=None)
     ap.add_argument("--distill_alpha", type=float, default=None)
+    ap.add_argument("--teacher_logits_pt", default=None)
+    ap.add_argument("--kd_weight", type=float, default=None)
+    ap.add_argument("--kd_temp", type=float, default=None)
     ap.add_argument("--batch_size", type=int, default=None)
     ap.add_argument("--grad_accum", type=int, default=None)
     ap.add_argument("--val_batch_size", type=int, default=None)

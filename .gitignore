@@ -12,6 +12,7 @@
 /five_model_archive_*.zip
 /final_submission_*.zip
 **/work_dirs/
+**/pretrained_cache/
 
 # 本地 IDE 配置
 /.idea/

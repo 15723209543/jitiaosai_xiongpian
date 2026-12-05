@@ -14,8 +14,10 @@ from torch.utils.data import Dataset
 from torchvision.transforms import (
     ColorJitter,
     Compose,
+    GaussianBlur,
     Normalize,
     RandomAffine,
+    RandomApply,
     RandomErasing,
     ToTensor,
 )
@@ -377,7 +379,7 @@ def preprocess_bgr(img_bgr, size=384):
 class StudyDataset(Dataset):
     """Study 级多标签数据集：训练期随机增强（每 Study 最多采样 max_train_views 张），验证期确定性全视图。"""
 
-    def __init__(self, groups, train=False, size=384, max_train_views=2, random_erasing_p=0.0):
+    def __init__(self, groups, train=False, size=384, max_train_views=2, random_erasing_p=0.0, aug_strength="default"):
         self.groups = list(groups)
         self.train = bool(train)
         self.size = int(size)
@@ -387,16 +389,25 @@ class StudyDataset(Dataset):
 
         ops = []
         if self.train:
-            ops.extend([
-                RandomAffine(degrees=7, translate=(0.02, 0.02), scale=(0.95, 1.05)),
-                ColorJitter(brightness=0.1, contrast=0.1),
-            ])
+            if str(aug_strength).lower() == "strong":
+                ops.extend([
+                    RandomAffine(degrees=10, translate=(0.04, 0.04), scale=(0.88, 1.08)),
+                    ColorJitter(brightness=0.2, contrast=0.2),
+                    RandomApply([GaussianBlur(kernel_size=3, sigma=(0.1, 1.2))], p=0.15),
+                ])
+                if random_erasing_p <= 0:
+                    random_erasing_p = 0.25
+            else:
+                ops.extend([
+                    RandomAffine(degrees=7, translate=(0.02, 0.02), scale=(0.95, 1.05)),
+                    ColorJitter(brightness=0.1, contrast=0.1),
+                ])
         ops.extend([
             ToTensor(),
             Normalize(tuple(IMAGENET_MEAN.tolist()), tuple(IMAGENET_STD.tolist())),
         ])
         if self.train and random_erasing_p > 0:
-            ops.append(RandomErasing(p=random_erasing_p, scale=(0.02, 0.12), ratio=(0.3, 3.3)))
+            ops.append(RandomErasing(p=random_erasing_p, scale=(0.02, 0.14), ratio=(0.3, 3.3)))
         self.transform = Compose(ops)
 
     def __len__(self):

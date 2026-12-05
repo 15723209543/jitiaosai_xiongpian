@@ -42,6 +42,11 @@ def cpu_copy(obj):
 
 def make_optimizer(model, head_lr, backbone_lr, weight_decay):
     groups = {}
+    head_markers = (
+        "gap_fc", "att_convs", "att_scale", "cross_attn", "self_attn",
+        "queries", "cls_w", "cls_b", "q_norm", "kv_norm", "sa_norm",
+        "ffn_norm", ".cpe.", ".proj.", ".ffn.",
+    )
     for name, param in model.named_parameters():
         if not param.requires_grad:
             continue
@@ -50,11 +55,16 @@ def make_optimizer(model, head_lr, backbone_lr, weight_decay):
             or name.startswith("head.")
             or ".classifier." in name
             or ".head." in name
-            or "gap_fc" in name
-            or "att_convs" in name
-            or "att_scale" in name
+            or any(tok in name for tok in head_markers)
         )
-        decay = param.ndim >= 2 and not name.endswith(".bias") and "att_scale" not in name
+        decay = (
+            param.ndim >= 2
+            and not name.endswith(".bias")
+            and "att_scale" not in name
+            and "queries" not in name
+            and "cls_w" not in name
+            and "norm" not in name
+        )
         groups.setdefault((is_head, decay), []).append(param)
     return torch.optim.AdamW([
         {
@@ -108,28 +118,36 @@ def apply_study_mixup(images, labels, study_index, signatures, alpha, rng):
 
 
 def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
-                      sam_rho, ema_decay, device, use_cl=False):
-    """执行一个宏观优化步（支持 grad_accum >= 1 与 SAM / 普通 AMP AdamW）。"""
+                      sam_rho, ema_decay, device, use_cl=False, kd_weight=0.0, kd_temp=2.0):
+    """执行一个宏观优化步（支持 grad_accum >= 1、Logit 蒸馏与 SAM / 普通 AMP AdamW）。"""
     use_amp = device.type == "cuda"
     n_micro = len(micro_batches)
     optimizer.zero_grad(set_to_none=True)
 
-    def _to_dev(imgs_cpu):
-        if use_cl:
-            return imgs_cpu.to(device, non_blocking=True, memory_format=torch.channels_last)
-        return imgs_cpu.to(device, non_blocking=True)
+    def _compute_loss(imgs_cpu, lbls_cpu, idxs_cpu):
+        imgs = imgs_cpu.to(device, non_blocking=True, memory_format=torch.channels_last) if use_cl else imgs_cpu.to(device, non_blocking=True)
+        lbls = lbls_cpu.to(device, non_blocking=True)
+        idxs = idxs_cpu.to(device, non_blocking=True)
+        with torch.autocast(device_type=device.type, enabled=use_amp):
+            st_logits = pool_study_logits(model(imgs), idxs, len(lbls))
+        if kd_weight > 0 and lbls.shape[1] >= 20:
+            hard_y = lbls[:, :10]
+            t_logits = lbls[:, 10:20]
+            sup_loss = criterion(st_logits, hard_y)
+            t_probs = torch.sigmoid(t_logits[:, :9].float() / kd_temp)
+            kd_loss = torch.nn.functional.binary_cross_entropy_with_logits(
+                st_logits[:, :9].float() / kd_temp, t_probs
+            ) * (kd_temp * kd_temp)
+            return (1.0 - kd_weight) * sup_loss + kd_weight * kd_loss, len(lbls)
+        return criterion(st_logits, lbls), len(lbls)
 
     if sam_rho <= 0:
         loss_total, n_studies = 0.0, 0
         for imgs_cpu, lbls_cpu, idxs_cpu in micro_batches:
-            imgs = _to_dev(imgs_cpu)
-            lbls = lbls_cpu.to(device, non_blocking=True)
-            idxs = idxs_cpu.to(device, non_blocking=True)
-            with torch.autocast(device_type=device.type, enabled=use_amp):
-                loss = criterion(pool_study_logits(model(imgs), idxs, len(lbls)), lbls)
+            loss, n_b = _compute_loss(imgs_cpu, lbls_cpu, idxs_cpu)
             scaler.scale(loss / n_micro).backward()
-            loss_total += float(loss.detach()) * len(lbls)
-            n_studies += len(lbls)
+            loss_total += float(loss.detach()) * n_b
+            n_studies += n_b
         scaler.unscale_(optimizer)
         torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
         old_scale = scaler.get_scale()
@@ -143,14 +161,10 @@ def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
     # SAM 第一遍：跨所有微批累计梯度并保留干净 BN 统计量
     first_loss_total, n_studies = 0.0, 0
     for imgs_cpu, lbls_cpu, idxs_cpu in micro_batches:
-        imgs = _to_dev(imgs_cpu)
-        lbls = lbls_cpu.to(device, non_blocking=True)
-        idxs = idxs_cpu.to(device, non_blocking=True)
-        with torch.autocast(device_type=device.type, enabled=use_amp):
-            loss = criterion(pool_study_logits(model(imgs), idxs, len(lbls)), lbls)
+        loss, n_b = _compute_loss(imgs_cpu, lbls_cpu, idxs_cpu)
         scaler.scale(loss / n_micro).backward()
-        first_loss_total += float(loss.detach()) * len(lbls)
-        n_studies += len(lbls)
+        first_loss_total += float(loss.detach()) * n_b
+        n_studies += n_b
 
     params = [p for p in model.parameters() if p.grad is not None]
     grad_norm = torch.linalg.vector_norm(torch.stack([p.grad.detach().float().norm() for p in params]))
@@ -176,13 +190,9 @@ def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
     second_loss_total = 0.0
     try:
         for imgs_cpu, lbls_cpu, idxs_cpu in micro_batches:
-            imgs = _to_dev(imgs_cpu)
-            lbls = lbls_cpu.to(device, non_blocking=True)
-            idxs = idxs_cpu.to(device, non_blocking=True)
-            with torch.autocast(device_type=device.type, enabled=use_amp):
-                loss = criterion(pool_study_logits(model(imgs), idxs, len(lbls)), lbls)
+            loss, n_b = _compute_loss(imgs_cpu, lbls_cpu, idxs_cpu)
             scaler.scale(loss / n_micro).backward()
-            second_loss_total += float(loss.detach()) * len(lbls)
+            second_loss_total += float(loss.detach()) * n_b
     finally:
         with torch.no_grad():
             for p, delta in zip(params, deltas):
@@ -281,6 +291,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
     csv_path = out_dir / f"{tag}_metrics.csv"
 
     head_type = str(cfg.get("head_type", "linear")).lower()
+    drop_path = cfg.get("drop_path")
     if init_model_pt:
         model, pretrain_sha256 = create_model(
             arch=arch,
@@ -289,6 +300,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             pretrain_dir=pretrain_dir,
             pretrain_path=pretrain_path,
             head_type=head_type,
+            drop_path_rate=drop_path,
         )
         init_ckpt = torch.load(str(init_model_pt), map_location="cpu", weights_only=False)
         if "members" in init_ckpt:
@@ -311,6 +323,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             pretrain_dir=pretrain_dir,
             pretrain_path=pretrain_path,
             head_type=head_type,
+            drop_path_rate=drop_path,
         )
 
     if freeze_until > 0 and hasattr(model, "features"):
@@ -346,6 +359,9 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
 
     soft_labels_pt = cfg.get("soft_labels_pt")
     distill_alpha = float(cfg.get("distill_alpha", 0.0) or 0.0)
+    teacher_logits_pt = cfg.get("teacher_logits_pt")
+    kd_weight = float(cfg.get("kd_weight", 0.0) or 0.0)
+    kd_temp = float(cfg.get("kd_temp", 2.0) or 2.0)
     train_groups_eff = train_groups
     if soft_labels_pt and distill_alpha > 0:
         soft_map = torch.load(str(soft_labels_pt), map_location="cpu", weights_only=False)
@@ -361,6 +377,24 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
                 matched += 1
             train_groups_eff.append(g_copy)
         print(f"[distill] 合规自蒸馏软标签命中 {matched}/{len(train_groups)} 个训练 Study (alpha={distill_alpha})", flush=True)
+    if teacher_logits_pt and kd_weight > 0:
+        tlog_map = torch.load(str(teacher_logits_pt), map_location="cpu", weights_only=False)
+        new_eff = []
+        matched = 0
+        for g in train_groups_eff:
+            g_copy = dict(g)
+            hard = np.asarray(g["labels"][:10], dtype=np.float32)
+            tz = tlog_map.get(g["study"])
+            if tz is not None:
+                tz_arr = np.asarray(tz, dtype=np.float32)[:10]
+                matched += 1
+            else:
+                p_clip = np.clip(hard, 1e-4, 1.0 - 1e-4)
+                tz_arr = np.log(p_clip / (1.0 - p_clip)).astype(np.float32)
+            g_copy["labels"] = np.concatenate([hard, tz_arr], axis=0).astype(np.float32)
+            new_eff.append(g_copy)
+        train_groups_eff = new_eff
+        print(f"[logit-kd] Logit 蒸馏命中 {matched}/{len(train_groups)} 个训练 Study (w={kd_weight}, T={kd_temp})", flush=True)
 
     balanced_power = float(cfg.get("balanced_power", 0.0) or 0.0)
     finals_weight = float(cfg.get("finals_weight", 1.0) or 1.0)
@@ -399,6 +433,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             size=image_size,
             max_train_views=int(cfg.get("max_train_views", 2)),
             random_erasing_p=float(cfg.get("random_erasing", 0.0)),
+            aug_strength=str(cfg.get("aug_strength", "default")),
         ),
         batch_size=batch_size,
         shuffle=shuffle_train,
@@ -541,7 +576,8 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             buffer.append((images, targets, indices))
             if len(buffer) >= grad_accum:
                 step_loss, step_n, updated = _step_macro_batch(
-                    model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device, use_cl=use_cl
+                    model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device,
+                    use_cl=use_cl, kd_weight=kd_weight, kd_temp=kd_temp,
                 )
                 buffer.clear()
                 seen += step_n
@@ -550,7 +586,8 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
                 hb.update(seen, f"loss={loss_sum / max(seen, 1):.5f}, steps={steps}")
         if buffer:
             step_loss, step_n, updated = _step_macro_batch(
-                model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device, use_cl=use_cl
+                model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device,
+                use_cl=use_cl, kd_weight=kd_weight, kd_temp=kd_temp,
             )
             buffer.clear()
             seen += step_n

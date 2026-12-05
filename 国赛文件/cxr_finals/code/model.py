@@ -37,7 +37,7 @@ BACKBONE_SPECS = {
         "filename": "efficientnet_v2_m-dc08266a.pth",
         "url": "https://download.pytorch.org/models/efficientnet_v2_m-dc08266a.pth",
         "sha256_prefix": "dc08266a",
-        "sha256_full": None,
+        "sha256_full": "dc08266a3779e28992d6a42528a32453f6361d0e4e247b5f20f45e13e7add499",
         "license": "BSD-3-Clause",
         "dataset": "ImageNet-1K (non-medical)",
     },
@@ -53,7 +53,15 @@ BACKBONE_SPECS = {
         "filename": "convnext_small-0c510722.pth",
         "url": "https://download.pytorch.org/models/convnext_small-0c510722.pth",
         "sha256_prefix": "0c510722",
-        "sha256_full": None,
+        "sha256_full": "0c510722adfd92966a2bd72b92f785ca05966bbac03cafe2f7a90b1f54bfab9a",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
+    "convnext_base": {
+        "filename": "convnext_base-6075fbad.pth",
+        "url": "https://download.pytorch.org/models/convnext_base-6075fbad.pth",
+        "sha256_prefix": "6075fbad",
+        "sha256_full": "6075fbad31c688f9ed013922a59daf0fc2f4dc12e6e43bc01fa840c7bd1ca2cd",
         "license": "BSD-3-Clause",
         "dataset": "ImageNet-1K (non-medical)",
     },
@@ -61,7 +69,15 @@ BACKBONE_SPECS = {
         "filename": "swin_v2_t-b137f0e2.pth",
         "url": "https://download.pytorch.org/models/swin_v2_t-b137f0e2.pth",
         "sha256_prefix": "b137f0e2",
-        "sha256_full": None,
+        "sha256_full": "b137f0e2d744bbe1e82ad10ddb8dc938676cf04a4332eae66e45c2048ac09711",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
+    "swin_v2_s": {
+        "filename": "swin_v2_s-637d8ceb.pth",
+        "url": "https://download.pytorch.org/models/swin_v2_s-637d8ceb.pth",
+        "sha256_prefix": "637d8ceb",
+        "sha256_full": "637d8ceb3e2d62644d005f96e24280aeba5c433c03c7cc0f9d842d202b87fd9f",
         "license": "BSD-3-Clause",
         "dataset": "ImageNet-1K (non-medical)",
     },
@@ -69,7 +85,31 @@ BACKBONE_SPECS = {
         "filename": "densenet121-a639ec97.pth",
         "url": "https://download.pytorch.org/models/densenet121-a639ec97.pth",
         "sha256_prefix": "a639ec97",
-        "sha256_full": None,
+        "sha256_full": "a639ec97d7c33b07ae66f0b5fb7d0192f95a3b11b7576c66c0126c2a727c4395",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
+    "densenet201": {
+        "filename": "densenet201-c1103571.pth",
+        "url": "https://download.pytorch.org/models/densenet201-c1103571.pth",
+        "sha256_prefix": "c1103571",
+        "sha256_full": "c1103571aad4f45d0b5b15556d92944db94c33bee68cd58babba3d76225a6401",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
+    "regnet_y_3_2gf": {
+        "filename": "regnet_y_3_2gf-9180c971.pth",
+        "url": "https://download.pytorch.org/models/regnet_y_3_2gf-9180c971.pth",
+        "sha256_prefix": "9180c971",
+        "sha256_full": "9180c971ec98fcbe80c86a69724e6738acc91618d526b1172a30fcf0c8f1030f",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
+    "regnet_y_8gf": {
+        "filename": "regnet_y_8gf-dc2b1b54.pth",
+        "url": "https://download.pytorch.org/models/regnet_y_8gf-dc2b1b54.pth",
+        "sha256_prefix": "dc2b1b54",
+        "sha256_full": "dc2b1b5403d02c76e004a9c75c8c890c7f752f4e3da339cf3b470845519d7890",
         "license": "BSD-3-Clause",
         "dataset": "ImageNet-1K (non-medical)",
     },
@@ -92,9 +132,12 @@ def ensure_pretrain_weights(arch, cache_dir, pretrain_path=None):
     spec = BACKBONE_SPECS[arch]
     path = Path(pretrain_path) if pretrain_path else (Path(cache_dir) / spec["filename"])
     if not path.is_file() and pretrain_path is None:
-        ev_alt = Path(__file__).resolve().parent.parent / "evidence" / spec["filename"]
-        if ev_alt.is_file():
-            path = ev_alt
+        base_dir = Path(__file__).resolve().parent.parent
+        for alt_dir in ("pretrained_cache", "evidence", "pretrained"):
+            cand = base_dir / alt_dir / spec["filename"]
+            if cand.is_file():
+                path = cand
+                break
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".download")
@@ -123,7 +166,7 @@ def ensure_pretrain_weights(arch, cache_dir, pretrain_path=None):
 
 def _load_imagenet_backbone(model, arch, weights_file):
     state = torch.load(weights_file, map_location="cpu", weights_only=True)
-    if arch == "densenet121":
+    if arch.startswith("densenet"):
         # 兼容 torchvision 官方旧版 DenseNet key 命名（norm.1 -> norm1 等）
         import re
         pattern = re.compile(
@@ -181,18 +224,112 @@ class CSRAHead(nn.Module):
         return base_logits + self.att_scale * (att_sum / self.num_heads)
 
 
-class CSRABackboneWrapper(nn.Module):
-    """将任意 torchvision 主干网络包装为保留空间特征图 + CSRA 空间注意力分类头。"""
+class _MultiHeadAttnBlock(nn.Module):
+    """纯 PyTorch 静态图友好的多头注意力块（兼容 channels_last FP16 与 CUDA Graph）。"""
 
-    def __init__(self, backbone, arch, in_features, dropout=0.2):
+    def __init__(self, d_model=256, num_heads=4, dropout=0.1):
+        super().__init__()
+        self.d_model = int(d_model)
+        self.num_heads = int(num_heads)
+        self.head_dim = self.d_model // self.num_heads
+        self.scale = self.head_dim ** -0.5
+        self.q_proj = nn.Linear(self.d_model, self.d_model)
+        self.k_proj = nn.Linear(self.d_model, self.d_model)
+        self.v_proj = nn.Linear(self.d_model, self.d_model)
+        self.out_proj = nn.Linear(self.d_model, self.d_model)
+        self.drop = nn.Dropout(dropout)
+
+    def forward(self, q_in, k_in, v_in):
+        b, nq, _ = q_in.shape
+        nk = k_in.shape[1]
+        q = self.q_proj(q_in).view(b, nq, self.num_heads, self.head_dim).transpose(1, 2)
+        k = self.k_proj(k_in).view(b, nk, self.num_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(v_in).view(b, nk, self.num_heads, self.head_dim).transpose(1, 2)
+        attn = torch.softmax(torch.matmul(q, k.transpose(-2, -1)) * self.scale, dim=-1)
+        attn = self.drop(attn)
+        out = torch.matmul(attn, v).transpose(1, 2).contiguous().view(b, nq, self.d_model)
+        return self.out_proj(out)
+
+
+class MLDecoderHead(nn.Module):
+    """CCF-A/WACV Query2Label & ML-Decoder 空间跨注意力 + 病理标签协同自注意力分类头。
+
+    结合局部空间查询（精准定位积液/气胸/心脏边缘等不同解剖区）与 10 类病理间自注意力共现建模，
+    辅以 GAP 线性旁路与条件位置编码（CPE），全静态张量计算且 <0.3ms 推理开销。
+    """
+
+    def __init__(self, in_features, num_classes=CLASS_NUM, d_model=256, num_heads=4, dropout=0.2):
+        super().__init__()
+        self.num_classes = int(num_classes)
+        self.d_model = int(d_model)
+        self.dropout = nn.Dropout(dropout)
+        self.gap_fc = nn.Conv2d(in_features, self.num_classes, kernel_size=1, bias=True)
+
+        self.proj = nn.Conv2d(in_features, self.d_model, kernel_size=1, bias=False)
+        self.cpe = nn.Conv2d(self.d_model, self.d_model, kernel_size=3, padding=1, groups=self.d_model, bias=True)
+        self.kv_norm = nn.LayerNorm(self.d_model)
+
+        self.queries = nn.Parameter(torch.randn(1, self.num_classes, self.d_model) * 0.02)
+        self.q_norm = nn.LayerNorm(self.d_model)
+        self.cross_attn = _MultiHeadAttnBlock(self.d_model, num_heads=num_heads, dropout=min(dropout, 0.15))
+
+        self.sa_norm = nn.LayerNorm(self.d_model)
+        self.self_attn = _MultiHeadAttnBlock(self.d_model, num_heads=num_heads, dropout=min(dropout, 0.15))
+
+        self.ffn_norm = nn.LayerNorm(self.d_model)
+        self.ffn = nn.Sequential(
+            nn.Linear(self.d_model, self.d_model * 2),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(self.d_model * 2, self.d_model),
+        )
+        self.cls_w = nn.Parameter(torch.randn(self.num_classes, self.d_model) * (self.d_model ** -0.5))
+        self.cls_b = nn.Parameter(torch.zeros(self.num_classes))
+        self.att_scale = nn.Parameter(torch.full((1, self.num_classes), 0.25))
+
+    def init_from_linear(self, weight, bias=None):
+        """使用线性头权重热启动 GAP 旁路，保证从稳定基准继续微调。"""
+        with torch.no_grad():
+            self.gap_fc.weight.copy_(weight.view(weight.shape[0], weight.shape[1], 1, 1))
+            if bias is not None:
+                self.gap_fc.bias.copy_(bias)
+            self.att_scale.fill_(0.08)
+
+    def forward(self, feat_map):
+        feat_drop = self.dropout(feat_map)
+        base_logits = self.gap_fc(torch.nn.functional.adaptive_avg_pool2d(feat_drop, 1)).flatten(1)
+
+        tokens = self.proj(feat_drop)
+        tokens = tokens + self.cpe(tokens)
+        kv = self.kv_norm(tokens.flatten(2).transpose(1, 2).contiguous())  # (B, HW, d_model)
+
+        b = kv.shape[0]
+        q = self.queries.expand(b, -1, -1)
+        q = q + self.cross_attn(self.q_norm(q), kv, kv)
+        q_sa = self.sa_norm(q)
+        q = q + self.self_attn(q_sa, q_sa, q_sa)
+        q = q + self.ffn(self.ffn_norm(q))
+
+        q2l_logits = (q * self.cls_w.unsqueeze(0)).sum(dim=-1) + self.cls_b.unsqueeze(0)
+        return base_logits + self.att_scale * q2l_logits
+
+
+class CSRABackboneWrapper(nn.Module):
+    """将任意 torchvision 主干网络包装为保留空间特征图 + CSRA 或 ML-Decoder 分类头。"""
+
+    def __init__(self, backbone, arch, in_features, dropout=0.2, head_type="csra"):
         super().__init__()
         self.arch = str(arch).lower()
-        self.features = backbone.features
+        self.head_type = str(head_type).lower()
+        if self.arch.startswith("regnet"):
+            self.features = nn.Sequential(backbone.stem, backbone.trunk_output)
+        else:
+            self.features = backbone.features
         if self.arch.startswith("convnext"):
             self.spatial_norm = backbone.classifier[0]
             self.swin_norm = None
             self.swin_permute = None
-        elif self.arch == "swin_v2_t":
+        elif self.arch.startswith("swin"):
             self.spatial_norm = None
             self.swin_norm = backbone.norm
             self.swin_permute = backbone.permute
@@ -200,13 +337,17 @@ class CSRABackboneWrapper(nn.Module):
             self.spatial_norm = None
             self.swin_norm = None
             self.swin_permute = None
-        self.head = CSRAHead(in_features, num_classes=CLASS_NUM, temps=(1.0, 2.0, 4.0), dropout=dropout)
+
+        if self.head_type == "mldecoder":
+            self.head = MLDecoderHead(in_features, num_classes=CLASS_NUM, dropout=dropout)
+        else:
+            self.head = CSRAHead(in_features, num_classes=CLASS_NUM, temps=(1.0, 2.0, 4.0), dropout=dropout)
 
     def forward(self, x):
         feat = self.features(x)
-        if self.arch == "densenet121":
+        if self.arch.startswith("densenet"):
             feat = torch.nn.functional.relu(feat, inplace=True)
-        elif self.arch == "swin_v2_t":
+        elif self.arch.startswith("swin"):
             feat = self.swin_permute(self.swin_norm(feat))
         elif self.spatial_norm is not None:
             feat = self.spatial_norm(feat)
@@ -214,7 +355,7 @@ class CSRABackboneWrapper(nn.Module):
 
 
 def load_state_flexible(model, state):
-    """加载同构状态字典，或将旧线性头 checkpoint 无缝迁移热启动至 CSRAHead 模型。"""
+    """加载同构状态字典，或将旧线性头 checkpoint 无缝迁移热启动至 CSRA / ML-Decoder 模型。"""
     model_keys = set(model.state_dict().keys())
     if all(k in state for k in model_keys):
         model.load_state_dict(state, strict=True)
@@ -231,18 +372,20 @@ def load_state_flexible(model, state):
             ("classifier.1.weight", "classifier.1.bias"),
             ("classifier.2.1.weight", "classifier.2.1.bias"),
             ("head.1.weight", "head.1.bias"),
+            ("head.gap_fc.weight", "head.gap_fc.bias"),
         ):
             if w_key in state:
                 model.head.init_from_linear(state[w_key], state.get(b_key))
                 break
-        return "warm_csra"
+        return f"warm_{model.head_type}"
     model.load_state_dict(state, strict=True)
     return "strict"
 
 
 def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
-                 pretrain_dir=None, pretrain_path=None, head_type="linear"):
-    """构建合规非医学主干网络（支持 linear 与 CSRA 空间注意力头）。
+                 pretrain_dir=None, pretrain_path=None, head_type="linear",
+                 drop_path_rate=None):
+    """构建合规非医学主干网络（支持 linear、CSRA 与 ML-Decoder 注意力头）。
 
     返回 (model, pretrain_sha256)；推理阶段始终传 pretrained=False，确保零联网依赖。
     """
@@ -251,6 +394,10 @@ def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
         raise ValueError(f"未知主干：{arch}，支持：{sorted(BACKBONE_SPECS)}")
 
     model = getattr(tv_models, arch)(weights=None)
+    if drop_path_rate is not None and float(drop_path_rate) >= 0:
+        for mod in model.modules():
+            if type(mod).__name__ == "StochasticDepth" and hasattr(mod, "p"):
+                mod.p = float(drop_path_rate)
     used_sha256 = BACKBONE_SPECS[arch]["sha256_full"]
     if pretrained:
         cache_dir = pretrain_dir or (Path(__file__).resolve().parent.parent / "pretrained")
@@ -259,24 +406,29 @@ def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
 
     if arch in {"efficientnet_v2_s", "efficientnet_v2_m"}:
         in_features = model.classifier[-1].in_features
-    elif arch in {"convnext_tiny", "convnext_small"}:
+    elif arch in {"convnext_tiny", "convnext_small", "convnext_base"}:
         in_features = model.classifier[-1].in_features
-    elif arch == "swin_v2_t":
+    elif arch in {"swin_v2_t", "swin_v2_s"}:
         in_features = model.head.in_features
-    elif arch == "densenet121":
+    elif arch in {"densenet121", "densenet201"}:
         in_features = model.classifier.in_features
+    elif arch.startswith("regnet"):
+        in_features = model.fc.in_features
     else:
         raise ValueError(f"未配置分类头替换逻辑：{arch}")
 
-    if str(head_type).lower() == "csra":
-        return CSRABackboneWrapper(model, arch, in_features, dropout=dropout), used_sha256
+    ht = str(head_type).lower()
+    if ht in {"csra", "mldecoder"}:
+        return CSRABackboneWrapper(model, arch, in_features, dropout=dropout, head_type=ht), used_sha256
 
-    if arch in {"efficientnet_v2_s", "efficientnet_v2_m", "densenet121"}:
+    if arch in {"efficientnet_v2_s", "efficientnet_v2_m", "densenet121", "densenet201"}:
         model.classifier = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
-    elif arch in {"convnext_tiny", "convnext_small"}:
+    elif arch in {"convnext_tiny", "convnext_small", "convnext_base"}:
         model.classifier[-1] = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
-    elif arch == "swin_v2_t":
+    elif arch in {"swin_v2_t", "swin_v2_s"}:
         model.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
+    elif arch.startswith("regnet"):
+        model.fc = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
 
     return model, used_sha256
 
@@ -361,7 +513,7 @@ class StudyEnsemble(nn.Module):
         has_transformer = any(
             "swin" in type(m).__name__.lower()
             or "transformer" in type(m).__name__.lower()
-            or getattr(m, "arch", "") == "swin_v2_t"
+            or str(getattr(m, "arch", "")).startswith("swin")
             for m in self.members
         )
         inv_std = torch.tensor(
