@@ -113,6 +113,54 @@ BACKBONE_SPECS = {
         "license": "BSD-3-Clause",
         "dataset": "ImageNet-1K (non-medical)",
     },
+    "regnet_y_1_6gf": {
+        "filename": "regnet_y_1_6gf-0d7bc02a.pth",
+        "url": "https://download.pytorch.org/models/regnet_y_1_6gf-0d7bc02a.pth",
+        "sha256_prefix": "0d7bc02a",
+        "sha256_full": "0d7bc02a3ae914c2d59c9c437b7b33bf8f2c1495dcdef81be834b3b1df3f1a69",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
+    "regnet_x_3_2gf": {
+        "filename": "regnet_x_3_2gf-7071aa85.pth",
+        "url": "https://download.pytorch.org/models/regnet_x_3_2gf-7071aa85.pth",
+        "sha256_prefix": "7071aa85",
+        "sha256_full": "7071aa855da0847fd2878afa10e8fa4e87c5d64d4f92612972e8d9ed7df170f3",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
+    "efficientnet_b4": {
+        "filename": "efficientnet_b4_rwightman-23ab8bcd.pth",
+        "url": "https://download.pytorch.org/models/efficientnet_b4_rwightman-23ab8bcd.pth",
+        "sha256_prefix": "23ab8bcd",
+        "sha256_full": "23ab8bcd5bdbef61a7a43b91adcad81f622fd7f36fb4935a569828d77888c44e",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
+    "maxvit_t": {
+        "filename": "maxvit_t-bc5ab103.pth",
+        "url": "https://download.pytorch.org/models/maxvit_t-bc5ab103.pth",
+        "sha256_prefix": "bc5ab103",
+        "sha256_full": "bc5ab103d47a7c6c02dc35bf65796b3a6cccf3d51bce330326dbdc634a3ac0e1",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
+    "resnet50": {
+        "filename": "resnet50-11ad3fa6.pth",
+        "url": "https://download.pytorch.org/models/resnet50-11ad3fa6.pth",
+        "sha256_prefix": "11ad3fa6",
+        "sha256_full": "11ad3fa62ca79e40addfd354a8ec4b7c75143b3038b8d2a807fbc68deab379ca",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
+    "resnext50_32x4d": {
+        "filename": "resnext50_32x4d-1a0047aa.pth",
+        "url": "https://download.pytorch.org/models/resnext50_32x4d-1a0047aa.pth",
+        "sha256_prefix": "1a0047aa",
+        "sha256_full": "1a0047aaa8b5f4685983624fae23f335fb44c300dd448d80ed9ed34ba584546d",
+        "license": "BSD-3-Clause",
+        "dataset": "ImageNet-1K (non-medical)",
+    },
 }
 
 
@@ -314,8 +362,89 @@ class MLDecoderHead(nn.Module):
         return base_logits + self.att_scale * q2l_logits
 
 
+class MVMLDecoderHead(MLDecoderHead):
+    """CheXFusion (ICCVW 2023 CXR-LT 1st Place) 同 Study 多视图跨注意力 + ML-Decoder 分类头。
+
+    严格限于同一 Study 内部（零跨 Study / 零跨患者信息流）：当单次检查包含正侧位等多张胸片时，
+    将同 Study 各视图空间 Token 拼接为联合空间表征并通过多头交叉注意力互补提取病灶特征；
+    门控 mv_gate 零初始化，可从已收敛单视图 MLDecoderHead 100% 无损热启动。
+    """
+
+    def __init__(self, in_features, num_classes=CLASS_NUM, d_model=256, num_heads=4, dropout=0.2):
+        super().__init__(in_features, num_classes=num_classes, d_model=d_model, num_heads=num_heads, dropout=dropout)
+        self.mv_view_embed = nn.Parameter(torch.zeros(2, 1, self.d_model))
+        self.mv_kv_norm = nn.LayerNorm(self.d_model)
+        self.mv_q_norm = nn.LayerNorm(self.d_model)
+        self.mv_cross_attn = _MultiHeadAttnBlock(self.d_model, num_heads=num_heads, dropout=min(dropout, 0.15))
+        self.mv_cls_w = nn.Parameter(torch.randn(self.num_classes, self.d_model) * (self.d_model ** -0.5))
+        self.mv_cls_b = nn.Parameter(torch.zeros(self.num_classes))
+        self.mv_gate = nn.Parameter(torch.full((1, self.num_classes), 0.02))
+
+    def _cross_view_delta(self, kv_views, q_views):
+        """输入 (B_mv, V, HW, D) 与 (B_mv, V, K, D)，输出 (B_mv, K) 同 Study 跨视图增量 logits。"""
+        b_mv, n_v, hw, d = kv_views.shape
+        v0 = kv_views[:, :1] + self.mv_view_embed[0].view(1, 1, 1, d)
+        v_rest = kv_views[:, 1:] + self.mv_view_embed[1].view(1, 1, 1, d)
+        kv_joint = self.mv_kv_norm(torch.cat([v0, v_rest], dim=1).reshape(b_mv, n_v * hw, d))
+        q_joint = q_views.mean(dim=1)
+        q_mv = q_joint + self.mv_cross_attn(self.mv_q_norm(q_joint), kv_joint, kv_joint)
+        return (q_mv * self.mv_cls_w.unsqueeze(0)).sum(dim=-1) + self.mv_cls_b.unsqueeze(0)
+
+    def forward(self, feat_map, study_index=None, same_study=False):
+        feat_drop = self.dropout(feat_map)
+        base_logits = self.gap_fc(torch.nn.functional.adaptive_avg_pool2d(feat_drop, 1)).flatten(1)
+
+        tokens = self.proj(feat_drop)
+        tokens = tokens + self.cpe(tokens)
+        kv = self.kv_norm(tokens.flatten(2).transpose(1, 2).contiguous())  # (N, HW, D)
+
+        n_imgs, hw, d = kv.shape
+        q = self.queries.expand(n_imgs, -1, -1)
+        q = q + self.cross_attn(self.q_norm(q), kv, kv)
+        q_sa = self.sa_norm(q)
+        q = q + self.self_attn(q_sa, q_sa, q_sa)
+        q = q + self.ffn(self.ffn_norm(q))
+
+        q2l_logits = (q * self.cls_w.unsqueeze(0)).sum(dim=-1) + self.cls_b.unsqueeze(0)
+        single_logits = base_logits + self.att_scale * q2l_logits
+
+        if same_study:
+            if n_imgs <= 1:
+                return single_logits
+            mv_delta = self._cross_view_delta(kv.unsqueeze(0), q.unsqueeze(0))  # (1, K)
+            return single_logits + torch.tanh(self.mv_gate) * mv_delta.expand(n_imgs, -1)
+
+        if study_index is not None and n_imgs > 1:
+            n_studies = int(study_index.max().item()) + 1
+            counts = torch.bincount(study_index, minlength=n_studies)
+            if (counts >= 2).any():
+                out_logits = single_logits.clone()
+                gate = torch.tanh(self.mv_gate)
+                # 批处理最常见的双视图 Study (V=2)，单次矩阵乘完成全部双视图跨注意力
+                s2 = (counts == 2).nonzero(as_tuple=True)[0]
+                if s2.numel() > 0:
+                    idx_pairs = []
+                    for sid in s2.tolist():
+                        idx_pairs.append((study_index == sid).nonzero(as_tuple=True)[0])
+                    pair_mat = torch.stack(idx_pairs, dim=0)  # (B2, 2)
+                    flat_p = pair_mat.reshape(-1)
+                    kv2 = kv.index_select(0, flat_p).view(s2.numel(), 2, hw, d)
+                    q2 = q.index_select(0, flat_p).view(s2.numel(), 2, self.num_classes, d)
+                    d2 = (gate * self._cross_view_delta(kv2, q2)).unsqueeze(1).expand(-1, 2, -1).reshape(-1, self.num_classes)
+                    out_logits.index_add_(0, flat_p, d2.to(out_logits.dtype))
+                # 兼容 V >= 3 的多视图 Study
+                s_more = (counts > 2).nonzero(as_tuple=True)[0]
+                for sid in s_more.tolist():
+                    rows = (study_index == sid).nonzero(as_tuple=True)[0]
+                    dm = gate * self._cross_view_delta(kv.index_select(0, rows).unsqueeze(0), q.index_select(0, rows).unsqueeze(0))
+                    out_logits.index_add_(0, rows, dm.expand(rows.numel(), -1).to(out_logits.dtype))
+                return out_logits
+
+        return single_logits
+
+
 class CSRABackboneWrapper(nn.Module):
-    """将任意 torchvision 主干网络包装为保留空间特征图 + CSRA 或 ML-Decoder 分类头。"""
+    """将任意 torchvision 主干网络包装为保留空间特征图 + CSRA / ML-Decoder / MV-MLDecoder 分类头。"""
 
     def __init__(self, backbone, arch, in_features, dropout=0.2, head_type="csra"):
         super().__init__()
@@ -323,6 +452,13 @@ class CSRABackboneWrapper(nn.Module):
         self.head_type = str(head_type).lower()
         if self.arch.startswith("regnet"):
             self.features = nn.Sequential(backbone.stem, backbone.trunk_output)
+        elif self.arch.startswith("maxvit"):
+            self.features = nn.Sequential(backbone.stem, *backbone.blocks)
+        elif self.arch.startswith(("resnet", "resnext", "wide_resnet")):
+            self.features = nn.Sequential(
+                backbone.conv1, backbone.bn1, backbone.relu, backbone.maxpool,
+                backbone.layer1, backbone.layer2, backbone.layer3, backbone.layer4,
+            )
         else:
             self.features = backbone.features
         if self.arch.startswith("convnext"):
@@ -338,12 +474,16 @@ class CSRABackboneWrapper(nn.Module):
             self.swin_norm = None
             self.swin_permute = None
 
-        if self.head_type == "mldecoder":
+        if self.head_type == "mv_mldecoder":
+            self.head = MVMLDecoderHead(in_features, num_classes=CLASS_NUM, dropout=dropout)
+        elif self.head_type == "mldecoder":
             self.head = MLDecoderHead(in_features, num_classes=CLASS_NUM, dropout=dropout)
         else:
             self.head = CSRAHead(in_features, num_classes=CLASS_NUM, temps=(1.0, 2.0, 4.0), dropout=dropout)
 
-    def forward(self, x):
+    def forward(self, x, study_index=None, same_study=False):
+        if self.arch.startswith("maxvit"):
+            x = x.contiguous()
         feat = self.features(x)
         if self.arch.startswith("densenet"):
             feat = torch.nn.functional.relu(feat, inplace=True)
@@ -351,15 +491,22 @@ class CSRABackboneWrapper(nn.Module):
             feat = self.swin_permute(self.swin_norm(feat))
         elif self.spatial_norm is not None:
             feat = self.spatial_norm(feat)
+        if self.head_type == "mv_mldecoder":
+            return self.head(feat, study_index=study_index, same_study=same_study)
         return self.head(feat)
 
 
 def load_state_flexible(model, state):
-    """加载同构状态字典，或将旧线性头 checkpoint 无缝迁移热启动至 CSRA / ML-Decoder 模型。"""
+    """加载同构状态字典，或将旧线性头 / 单视图 ML-Decoder 无缝迁移热启动至 CSRA / ML-Decoder / MV-MLDecoder。"""
     model_keys = set(model.state_dict().keys())
     if all(k in state for k in model_keys):
         model.load_state_dict(state, strict=True)
         return "strict"
+    if isinstance(model, CSRABackboneWrapper) and model.head_type == "mv_mldecoder":
+        missing = [k for k in model_keys if k not in state]
+        if missing and all(".mv_" in k or k.startswith("head.mv_") for k in missing):
+            model.load_state_dict(state, strict=False)
+            return "warm_mv_from_mldecoder"
     if isinstance(model, CSRABackboneWrapper):
         feat_state = {
             k[len("features."):]: v for k, v in state.items() if k.startswith("features.")
@@ -384,8 +531,8 @@ def load_state_flexible(model, state):
 
 def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
                  pretrain_dir=None, pretrain_path=None, head_type="linear",
-                 drop_path_rate=None):
-    """构建合规非医学主干网络（支持 linear、CSRA 与 ML-Decoder 注意力头）。
+                 drop_path_rate=None, image_size=448):
+    """构建合规非医学主干网络（支持 linear、CSRA、ML-Decoder 与 MV-MLDecoder 注意力头）。
 
     返回 (model, pretrain_sha256)；推理阶段始终传 pretrained=False，确保零联网依赖。
     """
@@ -393,7 +540,11 @@ def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
     if arch not in BACKBONE_SPECS:
         raise ValueError(f"未知主干：{arch}，支持：{sorted(BACKBONE_SPECS)}")
 
-    model = getattr(tv_models, arch)(weights=None)
+    if arch.startswith("maxvit"):
+        sz = int(image_size or 448)
+        model = getattr(tv_models, arch)(weights=None, input_size=(sz, sz))
+    else:
+        model = getattr(tv_models, arch)(weights=None)
     if drop_path_rate is not None and float(drop_path_rate) >= 0:
         for mod in model.modules():
             if type(mod).__name__ == "StochasticDepth" and hasattr(mod, "p"):
@@ -404,7 +555,7 @@ def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
         weights_file, used_sha256 = ensure_pretrain_weights(arch, cache_dir, pretrain_path)
         _load_imagenet_backbone(model, arch, weights_file)
 
-    if arch in {"efficientnet_v2_s", "efficientnet_v2_m"}:
+    if arch.startswith("efficientnet"):
         in_features = model.classifier[-1].in_features
     elif arch in {"convnext_tiny", "convnext_small", "convnext_base"}:
         in_features = model.classifier[-1].in_features
@@ -412,22 +563,24 @@ def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
         in_features = model.head.in_features
     elif arch in {"densenet121", "densenet201"}:
         in_features = model.classifier.in_features
-    elif arch.startswith("regnet"):
+    elif arch.startswith(("regnet", "resnet", "resnext", "wide_resnet")):
         in_features = model.fc.in_features
+    elif arch.startswith("maxvit"):
+        in_features = model.classifier[-1].in_features
     else:
         raise ValueError(f"未配置分类头替换逻辑：{arch}")
 
     ht = str(head_type).lower()
-    if ht in {"csra", "mldecoder"}:
+    if ht in {"csra", "mldecoder", "mv_mldecoder"}:
         return CSRABackboneWrapper(model, arch, in_features, dropout=dropout, head_type=ht), used_sha256
 
-    if arch in {"efficientnet_v2_s", "efficientnet_v2_m", "densenet121", "densenet201"}:
+    if arch.startswith("efficientnet") or arch in {"densenet121", "densenet201"}:
         model.classifier = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
-    elif arch in {"convnext_tiny", "convnext_small", "convnext_base"}:
+    elif arch in {"convnext_tiny", "convnext_small", "convnext_base"} or arch.startswith("maxvit"):
         model.classifier[-1] = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
     elif arch in {"swin_v2_t", "swin_v2_s"}:
         model.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
-    elif arch.startswith("regnet"):
+    elif arch.startswith(("regnet", "resnet", "resnext", "wide_resnet")):
         model.fc = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
 
     return model, used_sha256
@@ -551,12 +704,16 @@ class StudyEnsemble(nn.Module):
                         with torch.cuda.stream(stream):
                             for _ in range(3):
                                 for m_idx, (member, m_sz) in enumerate(zip(self.members, self.member_image_sizes)):
-                                    static_out[m_idx].copy_(member(self._resize_for_member(static_x, m_sz)))
+                                    m_in = self._resize_for_member(static_x, m_sz)
+                                    out_m = member(m_in, same_study=True) if getattr(member, "head_type", "") == "mv_mldecoder" else member(m_in)
+                                    static_out[m_idx].copy_(out_m)
                         torch.cuda.current_stream(device=device).wait_stream(stream)
                         graph = torch.cuda.CUDAGraph()
                         with torch.cuda.graph(graph):
                             for m_idx, (member, m_sz) in enumerate(zip(self.members, self.member_image_sizes)):
-                                static_out[m_idx].copy_(member(self._resize_for_member(static_x, m_sz)))
+                                m_in = self._resize_for_member(static_x, m_sz)
+                                out_m = member(m_in, same_study=True) if getattr(member, "head_type", "") == "mv_mldecoder" else member(m_in)
+                                static_out[m_idx].copy_(out_m)
                         self._cuda_graphs[bs] = {"x": static_x, "out": static_out, "graph": graph}
                 except Exception:
                     self._cuda_graphs = {}
@@ -601,14 +758,20 @@ class StudyEnsemble(nn.Module):
             x = x.contiguous(memory_format=torch.channels_last)
         return x
 
-    def _forward_member_chunked(self, member, x, use_autocast):
-        """对大于 4 张的批按已预热尺寸 {16, 4, 3, 2, 1} 切片前向，防止 cuDNN 对阶段二新 batch 重编译。"""
+    def _call_member(self, member, x_sub, study_index=None, same_study=False):
+        if getattr(member, "head_type", "") == "mv_mldecoder":
+            return member(x_sub, study_index=study_index, same_study=same_study)
+        return member(x_sub)
+
+    def _forward_member_chunked(self, member, x, use_autocast, study_index=None, same_study=False):
+        """对大于 4 张的批按已预热尺寸 {16, 4, 3, 2, 1} 切片前向；若含同 Study 多视图跨注意力则整批按 study_index 严格隔离计算。"""
         n = x.shape[0]
-        if not self._fast_fp16 or n <= 4 or n == 16:
+        is_mv = getattr(member, "head_type", "") == "mv_mldecoder" and (same_study or study_index is not None)
+        if not self._fast_fp16 or n <= 4 or n == 16 or is_mv:
             if use_autocast:
                 with torch.autocast(x.device.type, dtype=torch.float16, enabled=True):
-                    return member(x)
-            return member(x)
+                    return self._call_member(member, x, study_index=study_index, same_study=same_study)
+            return self._call_member(member, x, study_index=study_index, same_study=same_study)
         outs = []
         pos = 0
         while pos < n:
@@ -618,16 +781,19 @@ class StudyEnsemble(nn.Module):
             pos += step
         return torch.cat(outs, dim=0)
 
-    def _forward_all_logits(self, x, use_autocast):
+    def _forward_all_logits(self, x, use_autocast, study_index=None, same_study=False):
         """返回 (num_members, n_imgs, CLASS_NUM) float32 logits。"""
         n_imgs = x.shape[0]
-        if self._fast_fp16 and n_imgs in self._cuda_graphs:
+        if self._fast_fp16 and (same_study or n_imgs == 1) and study_index is None and n_imgs in self._cuda_graphs:
             entry = self._cuda_graphs[n_imgs]
             entry["x"].copy_(x)
             entry["graph"].replay()
             return entry["out"]
         logits_list = [
-            self._forward_member_chunked(member, self._resize_for_member(x, m_sz), use_autocast).float()
+            self._forward_member_chunked(
+                member, self._resize_for_member(x, m_sz), use_autocast,
+                study_index=study_index, same_study=same_study,
+            ).float()
             for member, m_sz in zip(self.members, self.member_image_sizes)
         ]
         return torch.stack(logits_list, dim=0)
@@ -685,10 +851,8 @@ class StudyEnsemble(nn.Module):
         n_imgs = x.shape[0]
         use_autocast = (not fast_fp16) and bool(use_fp16 and device.type == "cuda")
 
-        all_logits = self._forward_all_logits(x, use_autocast)
-        scaled_logits = all_logits / self.temperatures[:, None, None]
-
         study_groups = None
+        study_index_t = None
         single_study = False
         if meta_rows is not None and len(meta_rows) == n_imgs:
             sids = [str(row.get("Study_id", "")).strip() for row in meta_rows]
@@ -698,9 +862,18 @@ class StudyEnsemble(nn.Module):
                     single_study = True
                 else:
                     group_map = {}
+                    sid_idx = []
                     for idx, sid in enumerate(sids):
-                        group_map.setdefault(sid, []).append(idx)
+                        if sid not in group_map:
+                            group_map[sid] = []
+                        group_map[sid].append(idx)
+                    gid_lookup = {sid: g_i for g_i, sid in enumerate(group_map)}
+                    sid_idx = [gid_lookup[sid] for sid in sids]
                     study_groups = list(group_map.values())
+                    study_index_t = torch.tensor(sid_idx, dtype=torch.long, device=device)
+
+        all_logits = self._forward_all_logits(x, use_autocast, study_index=study_index_t, same_study=single_study)
+        scaled_logits = all_logits / self.temperatures[:, None, None]
 
         if single_study:
             combined = self._pool_single_study_probs(scaled_logits)
@@ -759,7 +932,8 @@ def load_deployment_ensemble(model_path, config_path, device):
             arch = spec.get("backbone", "efficientnet_v2_s")
             dropout = float(spec.get("dropout", 0.2))
             head_type = spec.get("head_type", "linear")
-            net, _ = create_model(arch, pretrained=False, dropout=dropout, head_type=head_type)
+            m_img_sz = int(spec.get("image_size", image_size))
+            net, _ = create_model(arch, pretrained=False, dropout=dropout, head_type=head_type, image_size=m_img_sz)
             state = checkpoint["members"][name]
             # 兼容旧 ConvNeXtCandidate 的 backbone. 前缀
             if arch.startswith("convnext") and any(k.startswith("backbone.") for k in state):

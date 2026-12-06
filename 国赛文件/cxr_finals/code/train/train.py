@@ -71,6 +71,7 @@ DEFAULTS = {
     "num_threads": 14,
     "max_train_studies": 0,
     "rank_weight": 0.25,
+    "twoway_weight": 0.12,
     "ap_weight": 0.20,
     "min_lr_ratio": 0.05,
     "warmup_epochs": 2,
@@ -143,16 +144,17 @@ def main():
     # 允许通过命令行覆盖配置文件中的任意关键超参
     ap.add_argument("--run_name", default=None)
     ap.add_argument("--arch", choices=sorted(BACKBONE_SPECS.keys()), default=None)
-    ap.add_argument("--head_type", choices=["linear", "csra", "mldecoder"], default=None)
+    ap.add_argument("--head_type", choices=["linear", "csra", "mldecoder", "mv_mldecoder"], default=None)
     ap.add_argument("--n_folds", type=int, default=None)
     ap.add_argument("--split_seed", type=int, default=None)
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--image_size", type=int, default=None)
-    ap.add_argument("--loss", choices=["bce_weighted", "bce", "asl", "asl_rank", "banked_asl_rank", "banked_ap_rank", "focal", "twoway"], default=None)
+    ap.add_argument("--loss", choices=["bce_weighted", "bce", "asl", "asl_rank", "asl_twoway_rank", "banked_asl_rank", "banked_ap_rank", "focal", "twoway"], default=None)
     ap.add_argument("--epochs", type=int, default=None)
     ap.add_argument("--warmup_epochs", type=int, default=None)
     ap.add_argument("--min_lr_ratio", type=float, default=None)
     ap.add_argument("--rank_weight", type=float, default=None)
+    ap.add_argument("--twoway_weight", type=float, default=None)
     ap.add_argument("--ap_weight", type=float, default=None)
     ap.add_argument("--drop_path", type=float, default=None)
     ap.add_argument("--aug_strength", choices=["default", "strong"], default=None)

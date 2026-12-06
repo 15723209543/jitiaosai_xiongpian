@@ -313,6 +313,53 @@ class BankedAPRankLoss(nn.Module):
         return base + self.rank_weight * rank_term + self.ap_weight * ap_term + self.disjoint_weight * disjoint_loss
 
 
+class HybridASLTwoWayRankLoss(nn.Module):
+    """CCF-A 组合损失：ASL 概率校准 + 成对排序损失 + Kobayashi CVPR 2023 MixUp 兼容双向损失 + 无异常互斥项。
+
+    对标签 1-9 同时施加样本内病灶对比（Sample-wise）与跨样本正负例软极值对比（Class-wise），
+    使用平滑有界 logsumexp + softplus 直接拉升 PR-AUC 与 ROC-AUC。
+    """
+
+    def __init__(self, gamma_neg=2.0, gamma_pos=0.0, clip=0.02,
+                 rank_weight=0.25, twoway_weight=0.12, disjoint_weight=0.03,
+                 pos_temp=4.0, neg_temp=1.0):
+        super().__init__()
+        self.asl = AsymmetricLoss(gamma_neg=gamma_neg, gamma_pos=gamma_pos, clip=clip)
+        self.rank = PairwiseRankingLoss(eval_classes=9, margin=0.0, min_diff=0.25)
+        self.rank_weight = float(rank_weight)
+        self.twoway_weight = float(twoway_weight)
+        self.disjoint_weight = float(disjoint_weight)
+        self.pos_temp = float(pos_temp)
+        self.neg_temp = float(neg_temp)
+
+    def _safe_twoway_9c(self, z9, y9):
+        vals = z9.float().clamp(-12.0, 12.0)
+        pos = y9 > 0.65
+        neg = y9 < 0.20
+        terms = []
+        for axis in (0, 1):
+            usable = pos.any(dim=axis) & neg.any(dim=axis)
+            if not usable.any():
+                continue
+            hard_pos = torch.logsumexp((-vals / self.pos_temp).masked_fill(~pos, -1e4), dim=axis) * self.pos_temp
+            hard_neg = torch.logsumexp((vals / self.neg_temp).masked_fill(~neg, -1e4), dim=axis) * self.neg_temp
+            terms.append(nn.functional.softplus(hard_pos[usable] + hard_neg[usable]).mean())
+        return sum(terms) * 0.5 if terms else (vals.sum() * 0.0)
+
+    def forward(self, logits, targets):
+        base = self.asl(logits, targets)
+        rank_term = self.rank(logits, targets) if self.rank_weight > 0 else (logits.sum() * 0.0)
+        z9 = logits[:, :9].float()
+        y9 = targets[:, :9].float()
+        tw_term = self._safe_twoway_9c(z9, y9) if self.twoway_weight > 0 else (z9.sum() * 0.0)
+        disjoint_loss = z9.sum() * 0.0
+        if self.disjoint_weight > 0 and logits.shape[1] >= 10:
+            abn_target = (1.0 - targets.float()[:, 9]).clamp(0.0, 1.0)
+            max_abn_logit = z9.max(dim=1).values
+            disjoint_loss = nn.functional.binary_cross_entropy_with_logits(max_abn_logit, abn_target)
+        return base + self.rank_weight * rank_term + self.twoway_weight * tw_term + self.disjoint_weight * disjoint_loss
+
+
 def build_criterion(cfg, train_groups, device):
     """根据配置构造多标签损失函数。"""
     loss_name = str(cfg.get("loss", "bce_weighted")).lower()
@@ -335,6 +382,15 @@ def build_criterion(cfg, train_groups, device):
             clip=float(cfg.get("asl_clip", 0.02)),
             rank_weight=float(cfg.get("rank_weight", 0.25)),
             disjoint_weight=float(cfg.get("disjoint_weight", 0.0)),
+        )
+    if loss_name == "asl_twoway_rank":
+        return HybridASLTwoWayRankLoss(
+            gamma_neg=float(cfg.get("asl_gamma_neg", 2.0)),
+            gamma_pos=float(cfg.get("asl_gamma_pos", 0.0)),
+            clip=float(cfg.get("asl_clip", 0.02)),
+            rank_weight=float(cfg.get("rank_weight", 0.25)),
+            twoway_weight=float(cfg.get("twoway_weight", 0.12)),
+            disjoint_weight=float(cfg.get("disjoint_weight", 0.03)),
         )
     if loss_name == "banked_asl_rank":
         return BankedASLRankLoss(

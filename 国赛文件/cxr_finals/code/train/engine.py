@@ -45,7 +45,7 @@ def make_optimizer(model, head_lr, backbone_lr, weight_decay):
     head_markers = (
         "gap_fc", "att_convs", "att_scale", "cross_attn", "self_attn",
         "queries", "cls_w", "cls_b", "q_norm", "kv_norm", "sa_norm",
-        "ffn_norm", ".cpe.", ".proj.", ".ffn.",
+        "ffn_norm", ".cpe.", ".proj.", ".ffn.", "mv_",
     )
     for name, param in model.named_parameters():
         if not param.requires_grad:
@@ -129,7 +129,8 @@ def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
         lbls = lbls_cpu.to(device, non_blocking=True)
         idxs = idxs_cpu.to(device, non_blocking=True)
         with torch.autocast(device_type=device.type, enabled=use_amp):
-            st_logits = pool_study_logits(model(imgs), idxs, len(lbls))
+            raw_out = model(imgs, study_index=idxs) if getattr(model, "head_type", "") == "mv_mldecoder" else model(imgs)
+            st_logits = pool_study_logits(raw_out, idxs, len(lbls))
         if kd_weight > 0 and lbls.shape[1] >= 20:
             hard_y = lbls[:, :10]
             t_logits = lbls[:, 10:20]
@@ -224,9 +225,10 @@ def evaluate_model(model, loader, device, use_fp16=True, use_cl=False):
             if use_cl
             else images.to(device, non_blocking=True)
         )
+        idxs_dev = indices.to(device, non_blocking=True)
         with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp_on):
-            raw_logits = model(imgs_dev)
-        pooled = pool_study_logits(raw_logits.float(), indices.to(device, non_blocking=True), len(targets))
+            raw_logits = model(imgs_dev, study_index=idxs_dev) if getattr(model, "head_type", "") == "mv_mldecoder" else model(imgs_dev)
+        pooled = pool_study_logits(raw_logits.float(), idxs_dev, len(targets))
         probs = torch.sigmoid(pooled)
         all_targets.append(targets.numpy())
         all_logits.append(pooled.cpu().numpy())
@@ -292,6 +294,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
 
     head_type = str(cfg.get("head_type", "linear")).lower()
     drop_path = cfg.get("drop_path")
+    img_sz = int(cfg.get("image_size", 384))
     if init_model_pt:
         model, pretrain_sha256 = create_model(
             arch=arch,
@@ -301,6 +304,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             pretrain_path=pretrain_path,
             head_type=head_type,
             drop_path_rate=drop_path,
+            image_size=img_sz,
         )
         init_ckpt = torch.load(str(init_model_pt), map_location="cpu", weights_only=False)
         if "members" in init_ckpt:
@@ -324,6 +328,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             pretrain_path=pretrain_path,
             head_type=head_type,
             drop_path_rate=drop_path,
+            image_size=img_sz,
         )
 
     if freeze_until > 0 and hasattr(model, "features"):
