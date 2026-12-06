@@ -88,6 +88,9 @@ DEFAULTS = {
     "teacher_logits_pt": None,
     "kd_weight": 0.0,
     "kd_temp": 2.0,
+    "subsample_ratio": 1.0,
+    "label_smoothing": 0.0,
+    "mixstyle_p": 0.0,
 }
 
 
@@ -167,6 +170,9 @@ def main():
     ap.add_argument("--teacher_logits_pt", default=None)
     ap.add_argument("--kd_weight", type=float, default=None)
     ap.add_argument("--kd_temp", type=float, default=None)
+    ap.add_argument("--subsample_ratio", type=float, default=None)
+    ap.add_argument("--label_smoothing", type=float, default=None)
+    ap.add_argument("--mixstyle_p", type=float, default=None)
     ap.add_argument("--batch_size", type=int, default=None)
     ap.add_argument("--grad_accum", type=int, default=None)
     ap.add_argument("--val_batch_size", type=int, default=None)

@@ -118,11 +118,18 @@ def apply_study_mixup(images, labels, study_index, signatures, alpha, rng):
 
 
 def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
-                      sam_rho, ema_decay, device, use_cl=False, kd_weight=0.0, kd_temp=2.0):
-    """执行一个宏观优化步（支持 grad_accum >= 1、Logit 蒸馏与 SAM / 普通 AMP AdamW）。"""
+                      sam_rho, ema_decay, device, use_cl=False, kd_weight=0.0, kd_temp=2.0,
+                      label_smoothing=0.0):
+    """执行一个宏观优化步（支持 grad_accum >= 1、Logit 蒸馏、非对称广义标签平滑与 SAM / 普通 AMP AdamW）。"""
     use_amp = device.type == "cuda"
     n_micro = len(micro_batches)
     optimizer.zero_grad(set_to_none=True)
+
+    def _smooth_targets(y):
+        if label_smoothing <= 0.0:
+            return y
+        # IEEE TMI 2024/2025 长尾噪声胸片非对称广义平滑：缓解 NLP 伪阳/漏标过拟合，同时避免淹没 1% 罕见类先验
+        return y * (1.0 - label_smoothing) + (0.15 * label_smoothing) * (1.0 - y)
 
     def _compute_loss(imgs_cpu, lbls_cpu, idxs_cpu):
         imgs = imgs_cpu.to(device, non_blocking=True, memory_format=torch.channels_last) if use_cl else imgs_cpu.to(device, non_blocking=True)
@@ -132,7 +139,7 @@ def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
             raw_out = model(imgs, study_index=idxs) if getattr(model, "head_type", "") == "mv_mldecoder" else model(imgs)
             st_logits = pool_study_logits(raw_out, idxs, len(lbls))
         if kd_weight > 0 and lbls.shape[1] >= 20:
-            hard_y = lbls[:, :10]
+            hard_y = _smooth_targets(lbls[:, :10])
             t_logits = lbls[:, 10:20]
             sup_loss = criterion(st_logits, hard_y)
             t_probs = torch.sigmoid(t_logits[:, :9].float() / kd_temp)
@@ -140,7 +147,7 @@ def _step_macro_batch(model, ema, optimizer, scaler, micro_batches, criterion,
                 st_logits[:, :9].float() / kd_temp, t_probs
             ) * (kd_temp * kd_temp)
             return (1.0 - kd_weight) * sup_loss + kd_weight * kd_loss, len(lbls)
-        return criterion(st_logits, lbls), len(lbls)
+        return criterion(st_logits, _smooth_targets(lbls)), len(lbls)
 
     if sam_rho <= 0:
         loss_total, n_studies = 0.0, 0
@@ -295,6 +302,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
     head_type = str(cfg.get("head_type", "linear")).lower()
     drop_path = cfg.get("drop_path")
     img_sz = int(cfg.get("image_size", 384))
+    mixstyle_p = float(cfg.get("mixstyle_p", 0.0) or 0.0)
     if init_model_pt:
         model, pretrain_sha256 = create_model(
             arch=arch,
@@ -305,6 +313,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             head_type=head_type,
             drop_path_rate=drop_path,
             image_size=img_sz,
+            mixstyle_p=mixstyle_p,
         )
         init_ckpt = torch.load(str(init_model_pt), map_location="cpu", weights_only=False)
         if "members" in init_ckpt:
@@ -329,6 +338,7 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             head_type=head_type,
             drop_path_rate=drop_path,
             image_size=img_sz,
+            mixstyle_p=mixstyle_p,
         )
 
     if freeze_until > 0 and hasattr(model, "features"):
@@ -403,9 +413,16 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
 
     balanced_power = float(cfg.get("balanced_power", 0.0) or 0.0)
     finals_weight = float(cfg.get("finals_weight", 1.0) or 1.0)
+    subsample_ratio = float(cfg.get("subsample_ratio", 1.0) or 1.0)
+    label_smoothing = float(cfg.get("label_smoothing", 0.0) or 0.0)
+    num_epoch_samples = (
+        max(64, int(round(len(train_groups) * subsample_ratio)))
+        if 0.0 < subsample_ratio < 1.0
+        else len(train_groups)
+    )
     sampler = None
     shuffle_train = True
-    if balanced_power > 0 or abs(finals_weight - 1.0) > 1e-6:
+    if balanced_power > 0 or abs(finals_weight - 1.0) > 1e-6 or 0.0 < subsample_ratio < 1.0:
         lbl_mat = np.stack([g["labels"][:9] for g in train_groups], axis=0)
         cls_cnt = np.maximum(lbl_mat.sum(axis=0), 1.0)
         mean_cnt = float(cls_cnt.mean())
@@ -420,14 +437,17 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             if abs(finals_weight - 1.0) > 1e-6 and "人工智能_决赛" in str(g["views"][0]["path"]):
                 w *= finals_weight
             sample_w.append(w)
+        # 当 subsample_ratio < 1.0 时采用无放回分层动态子采样（每轮随机失活冗余多数阴性，同时优先保留长尾罕见类与决赛域）
+        use_replace = not (0.0 < subsample_ratio < 1.0)
         sampler = WeightedRandomSampler(
             weights=torch.as_tensor(sample_w, dtype=torch.double),
-            num_samples=len(train_groups),
-            replacement=True,
+            num_samples=num_epoch_samples,
+            replacement=use_replace,
         )
         shuffle_train = False
         print(
-            f"[sampler] 启用均衡/域加权采样 (power={balanced_power}, finals_w={finals_weight}, max_w={max(sample_w):.2f})",
+            f"[sampler] 启用均衡/域加权动态子采样 (power={balanced_power}, finals_w={finals_weight}, "
+            f"subsample={subsample_ratio:.3f} -> {num_epoch_samples}/{len(train_groups)}, replace={use_replace}, max_w={max(sample_w):.2f})",
             flush=True,
         )
 
@@ -556,33 +576,38 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             flush=True,
         )
 
+    est_steps_per_ep = max(1, math.ceil(num_epoch_samples / float(max(1, batch_size * grad_accum))))
+    total_opt_steps = max(1, epochs * est_steps_per_ep)
+    total_warmup_steps = min(450, max(60, est_steps_per_ep // 2)) if warmup_epochs > 0 else 0
+    min_lr_r = float(cfg.get("min_lr_ratio", 0.05))
+
+    def _step_lr_factor(g_step):
+        if total_warmup_steps > 0 and g_step < total_warmup_steps:
+            return float(g_step + 1) / float(total_warmup_steps)
+        denom = float(max(total_opt_steps - total_warmup_steps, 1))
+        prog = min(max(g_step - total_warmup_steps, 0), denom) / denom
+        return min_lr_r + (1.0 - min_lr_r) * 0.5 * (1.0 + math.cos(math.pi * prog))
+
     for epoch in range(start_epoch, epochs):
         t0 = time.monotonic()
         model.train()
         if freeze_until > 0 and hasattr(model, "features"):
             for idx in range(min(freeze_until, len(model.features))):
                 model.features[idx].eval()
-        factor = lr_schedule_factor(
-            epoch, epochs, warmup_epochs=warmup_epochs, min_ratio=float(cfg.get("min_lr_ratio", 0.05))
-        )
-        for pg in optimizer.param_groups:
-            pg["lr"] = pg["base_lr"] * factor
 
-        hb = Heartbeat(f"fold{fold_id} ep {epoch + 1}/{epochs}", len(train_groups))
+        hb = Heartbeat(f"fold{fold_id} ep {epoch + 1}/{epochs}", num_epoch_samples)
         seen, loss_sum, steps = 0, 0.0, 0
         buffer = []
-        warmup_steps = min(400, max(50, len(train_groups) // (batch_size * grad_accum * 2))) if (epoch == 0 and warmup_epochs > 0) else 0
         for images, targets, indices, signatures, _, _ in train_loader:
-            if warmup_steps > 0 and steps < warmup_steps:
-                step_scale = float(steps + 1) / float(warmup_steps)
-                for pg in optimizer.param_groups:
-                    pg["lr"] = pg["base_lr"] * factor * step_scale
             images, targets = apply_study_mixup(images, targets, indices, signatures, mixup_alpha, mixup_rng)
             buffer.append((images, targets, indices))
             if len(buffer) >= grad_accum:
+                cur_factor = _step_lr_factor(epoch * est_steps_per_ep + steps)
+                for pg in optimizer.param_groups:
+                    pg["lr"] = pg["base_lr"] * cur_factor
                 step_loss, step_n, updated = _step_macro_batch(
                     model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device,
-                    use_cl=use_cl, kd_weight=kd_weight, kd_temp=kd_temp,
+                    use_cl=use_cl, kd_weight=kd_weight, kd_temp=kd_temp, label_smoothing=label_smoothing,
                 )
                 buffer.clear()
                 seen += step_n
@@ -590,9 +615,12 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
                 steps += int(updated)
                 hb.update(seen, f"loss={loss_sum / max(seen, 1):.5f}, steps={steps}")
         if buffer:
+            cur_factor = _step_lr_factor(epoch * est_steps_per_ep + steps)
+            for pg in optimizer.param_groups:
+                pg["lr"] = pg["base_lr"] * cur_factor
             step_loss, step_n, updated = _step_macro_batch(
                 model, ema, optimizer, scaler, buffer, criterion, sam_rho, ema_decay, device,
-                use_cl=use_cl, kd_weight=kd_weight, kd_temp=kd_temp,
+                use_cl=use_cl, kd_weight=kd_weight, kd_temp=kd_temp, label_smoothing=label_smoothing,
             )
             buffer.clear()
             seen += step_n
@@ -600,7 +628,11 @@ def train_fold(fold_id, train_groups, val_groups, cfg, out_dir, device,
             steps += int(updated)
             hb.update(seen, f"loss={loss_sum / max(seen, 1):.5f}, steps={steps}")
 
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
         val_metrics, val_logits, val_probs, _ = evaluate_model(ema, val_loader, device, use_cl=use_cl)
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
         main_score = val_metrics["main_score"]
         improved = main_score > best_main
         if improved:

@@ -443,13 +443,33 @@ class MVMLDecoderHead(MLDecoderHead):
         return single_logits
 
 
+def _mixstyle_2d(feat, p=0.4, alpha=0.1, eps=1e-6):
+    """ICLR 2021 MixStyle：仅训练期在早期/中期空间特征图混合跨样本通道均值与标准差，零参数提升多中心泛化。"""
+    if feat.ndim != 4 or feat.shape[0] < 2 or p <= 0.0:
+        return feat
+    if float(torch.rand(1, device=feat.device).item()) > p:
+        return feat
+    b = feat.shape[0]
+    f32 = feat.float()
+    mu = f32.mean(dim=(2, 3), keepdim=True)
+    sig = (f32.var(dim=(2, 3), unbiased=False, keepdim=True) + eps).sqrt()
+    mu_d, sig_d = mu.detach(), sig.detach()
+    f_normed = (f32 - mu_d) / sig_d
+    lmda = torch.distributions.Beta(alpha, alpha).sample((b, 1, 1, 1)).to(device=feat.device, dtype=torch.float32)
+    perm = torch.randperm(b, device=feat.device)
+    mu_mix = mu_d * lmda + mu_d[perm] * (1.0 - lmda)
+    sig_mix = sig_d * lmda + sig_d[perm] * (1.0 - lmda)
+    return (f_normed * sig_mix + mu_mix).to(dtype=feat.dtype)
+
+
 class CSRABackboneWrapper(nn.Module):
     """将任意 torchvision 主干网络包装为保留空间特征图 + CSRA / ML-Decoder / MV-MLDecoder 分类头。"""
 
-    def __init__(self, backbone, arch, in_features, dropout=0.2, head_type="csra"):
+    def __init__(self, backbone, arch, in_features, dropout=0.2, head_type="csra", mixstyle_p=0.0):
         super().__init__()
         self.arch = str(arch).lower()
         self.head_type = str(head_type).lower()
+        self.mixstyle_p = float(mixstyle_p or 0.0)
         if self.arch.startswith("regnet"):
             self.features = nn.Sequential(backbone.stem, backbone.trunk_output)
         elif self.arch.startswith("maxvit"):
@@ -481,10 +501,36 @@ class CSRABackboneWrapper(nn.Module):
         else:
             self.head = CSRAHead(in_features, num_classes=CLASS_NUM, temps=(1.0, 2.0, 4.0), dropout=dropout)
 
+    def _forward_features_mixstyle(self, x):
+        if self.arch.startswith("regnet") and len(self.features) == 2:
+            h = self.features[0](x)
+            for idx, blk in enumerate(self.features[1]):
+                h = blk(h)
+                if idx in (0, 1):
+                    h = _mixstyle_2d(h, p=self.mixstyle_p)
+            return h
+        if self.arch.startswith("maxvit"):
+            target_idxs = (1, 2)
+        elif self.arch.startswith("convnext"):
+            target_idxs = (1, 3)
+        elif self.arch.startswith(("resnet", "resnext", "wide_resnet")):
+            target_idxs = (4, 5)
+        else:
+            target_idxs = (2, 3)
+        h = x
+        for idx, layer in enumerate(self.features):
+            h = layer(h)
+            if idx in target_idxs:
+                h = _mixstyle_2d(h, p=self.mixstyle_p)
+        return h
+
     def forward(self, x, study_index=None, same_study=False):
         if self.arch.startswith("maxvit"):
             x = x.contiguous()
-        feat = self.features(x)
+        if self.training and self.mixstyle_p > 0.0:
+            feat = self._forward_features_mixstyle(x)
+        else:
+            feat = self.features(x)
         if self.arch.startswith("densenet"):
             feat = torch.nn.functional.relu(feat, inplace=True)
         elif self.arch.startswith("swin"):
@@ -531,7 +577,7 @@ def load_state_flexible(model, state):
 
 def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
                  pretrain_dir=None, pretrain_path=None, head_type="linear",
-                 drop_path_rate=None, image_size=448):
+                 drop_path_rate=None, image_size=448, mixstyle_p=0.0):
     """构建合规非医学主干网络（支持 linear、CSRA、ML-Decoder 与 MV-MLDecoder 注意力头）。
 
     返回 (model, pretrain_sha256)；推理阶段始终传 pretrained=False，确保零联网依赖。
@@ -572,7 +618,9 @@ def create_model(arch="efficientnet_v2_s", pretrained=False, dropout=0.2,
 
     ht = str(head_type).lower()
     if ht in {"csra", "mldecoder", "mv_mldecoder"}:
-        return CSRABackboneWrapper(model, arch, in_features, dropout=dropout, head_type=ht), used_sha256
+        return CSRABackboneWrapper(
+            model, arch, in_features, dropout=dropout, head_type=ht, mixstyle_p=mixstyle_p
+        ), used_sha256
 
     if arch.startswith("efficientnet") or arch in {"densenet121", "densenet201"}:
         model.classifier = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_features, CLASS_NUM))
@@ -610,7 +658,7 @@ class StudyEnsemble(nn.Module):
 
     def __init__(self, members, member_names, weights, temperatures=None, image_size=384,
                  member_image_sizes=None, ensemble_agg="prob_mean", class_weights=None,
-                 study_max_alpha=0.0):
+                 study_max_alpha=0.0, prob_power=1.0, frontal_view_weight=1.0):
         super().__init__()
         if not members or len(members) != len(member_names) or len(members) != len(weights):
             raise ValueError("成员数量、名称与权重长度必须一致")
@@ -636,6 +684,10 @@ class StudyEnsemble(nn.Module):
         self.study_max_alpha = float(study_max_alpha or 0.0)
         if not 0.0 <= self.study_max_alpha <= 1.0:
             raise ValueError(f"study_max_alpha 应在 [0, 1]，实际 {self.study_max_alpha}")
+        self.prob_power = float(prob_power or 1.0)
+        if self.prob_power <= 0.0:
+            raise ValueError(f"prob_power 应 > 0，实际 {self.prob_power}")
+        self.frontal_view_weight = float(frontal_view_weight or 1.0)
         self._fast_fp16 = False
         self._channels_last = False
         self._cuda_graphs = {}
@@ -809,7 +861,10 @@ class StudyEnsemble(nn.Module):
             w = w.unsqueeze(1)
         if self.ensemble_agg == "logit_mean":
             return torch.sigmoid((scaled_study_logits.double() * w).sum(dim=0))
-        return (torch.sigmoid(scaled_study_logits).double() * w).sum(dim=0)
+        probs = torch.sigmoid(scaled_study_logits).double()
+        if abs(self.prob_power - 1.0) > 1e-6:
+            return (probs.clamp_min(1e-7).pow(self.prob_power) * w).sum(dim=0).clamp_min(1e-12).pow(1.0 / self.prob_power)
+        return (probs * w).sum(dim=0)
 
     def forward(self, x):
         if self._fast_fp16 and x.device.type == "cuda":
@@ -822,12 +877,28 @@ class StudyEnsemble(nn.Module):
         ]
         return self._combine_members(torch.stack(logits_list, dim=0)).float()
 
-    def _pool_single_study_probs(self, study_scaled_logits):
+    def _compute_view_mean(self, study_scaled_logits, view_rows=None):
+        """单 Study 内多视图均值（若启用 frontal_view_weight 且同时存在正侧位则加权归一，否则严格等权）。"""
+        if view_rows is None or abs(self.frontal_view_weight - 1.0) <= 1e-6 or len(view_rows) != study_scaled_logits.shape[1]:
+            return study_scaled_logits.mean(dim=1)
+        vw = []
+        for r in view_rows:
+            vp = str(r.get("ViewPosition", "") or "").strip().upper()
+            if vp in {"PA", "AP"}:
+                vw.append(self.frontal_view_weight)
+            else:
+                vw.append(1.0)
+        vw_t = torch.tensor(vw, dtype=study_scaled_logits.dtype, device=study_scaled_logits.device)
+        vw_t = vw_t / vw_t.sum().clamp_min(1e-8)
+        return (study_scaled_logits * vw_t.view(1, -1, 1)).sum(dim=1)
+
+    def _pool_single_study_probs(self, study_scaled_logits, view_rows=None):
         """对单个 Study 的 (M, V, CLASS_NUM) logits 做视图融合与成员融合，输出 (1, CLASS_NUM)。"""
         if study_scaled_logits.shape[1] == 1:
             return self._combine_members(study_scaled_logits[:, 0, :]).unsqueeze(0)
+        v_mean = self._compute_view_mean(study_scaled_logits, view_rows=view_rows)
         if self.study_max_alpha <= 0.0:
-            return self._combine_members(study_scaled_logits.mean(dim=1)).unsqueeze(0)
+            return self._combine_members(v_mean).unsqueeze(0)
         if self.ensemble_agg == "logit_mean":
             w = (
                 self.class_member_weights
@@ -835,10 +906,11 @@ class StudyEnsemble(nn.Module):
                 else self.member_weights.unsqueeze(1)
             ).unsqueeze(1)
             img_z = (study_scaled_logits.double() * w).sum(dim=0)
-            agg_z = (1.0 - self.study_max_alpha) * img_z.mean(dim=0) + self.study_max_alpha * img_z.max(dim=0).values
+            v_mean_z = (v_mean.double() * w.squeeze(1)).sum(dim=0)
+            agg_z = (1.0 - self.study_max_alpha) * v_mean_z + self.study_max_alpha * img_z.max(dim=0).values
             return torch.sigmoid(agg_z).unsqueeze(0)
         agg = (
-            (1.0 - self.study_max_alpha) * study_scaled_logits.mean(dim=1)
+            (1.0 - self.study_max_alpha) * v_mean
             + self.study_max_alpha * study_scaled_logits.max(dim=1).values
         )
         return self._combine_members(agg).unsqueeze(0)
@@ -876,7 +948,7 @@ class StudyEnsemble(nn.Module):
         scaled_logits = all_logits / self.temperatures[:, None, None]
 
         if single_study:
-            combined = self._pool_single_study_probs(scaled_logits)
+            combined = self._pool_single_study_probs(scaled_logits, view_rows=meta_rows)
             out = combined.float().expand(n_imgs, -1).contiguous().cpu().numpy()
             return np.clip(out, 0.0, 1.0)
 
@@ -884,7 +956,8 @@ class StudyEnsemble(nn.Module):
             combined = torch.zeros((n_imgs, CLASS_NUM), dtype=torch.float64, device=device)
             for idxs in study_groups:
                 idx_t = torch.tensor(idxs, dtype=torch.long, device=device)
-                probs = self._pool_single_study_probs(scaled_logits.index_select(1, idx_t))
+                sub_rows = [meta_rows[i] for i in idxs] if meta_rows is not None else None
+                probs = self._pool_single_study_probs(scaled_logits.index_select(1, idx_t), view_rows=sub_rows)
                 combined.index_add_(0, idx_t, probs.expand(idx_t.numel(), -1))
             return np.clip(combined.float().cpu().numpy(), 0.0, 1.0)
 
@@ -905,6 +978,8 @@ def load_deployment_ensemble(model_path, config_path, device):
     ensemble_agg = config.get("ensemble_agg", "prob_mean")
     class_weights = config.get("class_member_weights")
     study_max_alpha = float(config.get("study_max_alpha", 0.0) or 0.0)
+    prob_power = float(config.get("prob_power", 1.0) or 1.0)
+    frontal_view_weight = float(config.get("frontal_view_weight", 1.0) or 1.0)
 
     if architecture in {"efficientnet_v2_s_study_triple", "efficientnet_v2_s_study_pair"}:
         default_names = ("D1", "D2", "E1") if architecture.endswith("triple") else ("D1", "D2")
@@ -919,7 +994,8 @@ def load_deployment_ensemble(model_path, config_path, device):
         return StudyEnsemble(
             members, member_names, weights, temperatures, image_size,
             ensemble_agg=ensemble_agg, class_weights=class_weights,
-            study_max_alpha=study_max_alpha,
+            study_max_alpha=study_max_alpha, prob_power=prob_power,
+            frontal_view_weight=frontal_view_weight,
         ).to(device).eval(), config
 
     if architecture == "finals_study_ensemble":
@@ -948,7 +1024,8 @@ def load_deployment_ensemble(model_path, config_path, device):
             StudyEnsemble(
                 members, member_names, weights, temperatures, image_size, member_sizes,
                 ensemble_agg=ensemble_agg, class_weights=class_weights,
-                study_max_alpha=study_max_alpha,
+                study_max_alpha=study_max_alpha, prob_power=prob_power,
+                frontal_view_weight=frontal_view_weight,
             )
             .to(device)
             .eval(),
