@@ -778,6 +778,8 @@ class StudyEnsemble(nn.Module):
             self._gpu_inv_std = inv_std
             self._gpu_neg_mean = neg_mean
         self.member_weights = self.member_weights.to(device=device, dtype=torch.float64)
+        if self.class_member_weights is not None:
+            self.class_member_weights = self.class_member_weights.to(device=device, dtype=torch.float64)
         self.temperatures = self.temperatures.to(device=device, dtype=torch.float32)
         return self
 
