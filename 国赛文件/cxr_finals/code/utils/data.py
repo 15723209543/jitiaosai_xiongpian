@@ -339,7 +339,8 @@ def patient_group_folds(groups, n_splits=3, seed=2026):
 def _resize_antialiased_bgr(img_bgr, size=384):
     """带抗混叠的快速缩放：先 2x pyrDown 降采样再使用 INTER_AREA，消除直接 INTER_LINEAR 的混叠降分。"""
     h, w = img_bgr.shape[:2]
-    while min(h, w) >= size * 4:
+    thresh = int(size * 2.8)
+    while min(h, w) >= thresh:
         img_bgr = cv2.pyrDown(img_bgr)
         h, w = img_bgr.shape[:2]
     interp = cv2.INTER_AREA if max(h, w) > size else cv2.INTER_LINEAR

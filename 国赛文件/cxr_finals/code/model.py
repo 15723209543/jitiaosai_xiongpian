@@ -736,12 +736,12 @@ class StudyEnsemble(nn.Module):
             self._gpu_inv_std = inv_std.half()
             self._gpu_neg_mean = neg_mean.half()
             with torch.inference_mode():
-                for bs in (1, 2, 3, 4, 16):
+                for bs in (1, 2):
                     warm = torch.randn(
                         bs, 3, self.image_size, self.image_size, device=device, dtype=torch.float16
                     ).to(memory_format=torch.channels_last)
                     for member, m_sz in zip(self.members, self.member_image_sizes):
-                        _ = member(self._resize_for_member(warm, m_sz))
+                        _ = member(self._resize_for_member(warm, m_sz), same_study=(bs > 1)) if getattr(member, "head_type", "") == "mv_mldecoder" else member(self._resize_for_member(warm, m_sz))
                 # 为阶段一单 Study 逐个测速 (bs=1,2) 捕获静态 CUDA Graph，消除数百次内核发射开销
                 try:
                     stream = torch.cuda.Stream(device=device)
