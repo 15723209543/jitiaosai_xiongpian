@@ -1,7 +1,7 @@
 胸部X光多标签分类训练开始
 device: cpu
 train_images: 30344, valid_images: 1422, batch_size: 16, batches_per_epoch: 1897, workers: 2, epochs: 30, lr: 0.0001
-训练记录: C:\Users\27616\Desktop\胸片题\说明文档\训练记录\训练记录_20261016_164602_479258.log
+训练记录: C:\Users\user\Desktop\胸片题\说明文档\训练记录\训练记录_20261016_164602_479258.log
 参数更新规则: 训练集 BCEWithLogitsLoss -> loss.backward() -> Adam.step()；验证集不参与反向传播，只负责评价效果和选择最佳模型。
 最佳模型更新规则: 每轮结束后比较 Study 级 Macro-AUC；只有本轮 AUC 严格大于参照模型 AUC，才覆盖 best_model.pth。
 训练前基线验证开始（epoch 0，尚未执行参数更新）
@@ -529,4 +529,4 @@ epoch: 29/30, loss: 0.26600, acc: 0.8883, val_loss: 0.33797, val_acc: 0.8503, au
 模型保存判断 | 本轮验证: val_loss=0.34520, val_acc=0.8490, auc=0.72516688, f1=0.21311 | 参照模型: epoch=19, val_loss=0.32439, val_acc=0.8534, auc=0.73153217, f1=0.16867 | 决定依据: Study级Macro-AUC, AUC差值=-0.00636529 | 决定: 不更新 best_model.pth（本轮AUC未严格大于参照AUC）
 epoch: 30/30, loss: 0.26172, acc: 0.8902, val_loss: 0.34520, val_acc: 0.8490, auc: 0.72517, f1: 0.21311, time: 284.47s, best_epoch: 19
 训练完成，best_epoch: 19, best_auc: 0.73153217, best_f1: 0.16867
-模型参数: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+模型参数: C:\Users\user\Desktop\胸片题\submission\model\best_model.pth

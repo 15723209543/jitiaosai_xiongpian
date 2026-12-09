@@ -6,7 +6,7 @@ AdamW | 学习率={'efficientnet_b0': 0.0003, 'efficientnet_b0_features': 1e-05,
 训练 loss 为asymmetric；验证 loss 为普通 BCE。
 densenet121 参数量: 6964106
 efficientnet_b0 参数量: 4020358
-指标记录: C:\Users\27616\Desktop\胸片题\说明文档\训练记录\dual_densenet121_efficientnet_b0\训练记录_20261028_134108_054732.csv
+指标记录: C:\Users\user\Desktop\胸片题\说明文档\训练记录\dual_densenet121_efficientnet_b0\训练记录_20261028_134108_054732.csv
 本次训练从 epoch 1 重新计数；模型 B 继承已评分最佳权重，模型 A 按初始化选项加载；不继承旧轮次或优化器状态。
 双模型验证（图片） 开始，进度: 0/1422, A acc=待计算, B acc=待计算
 双模型验证（图片） 进行中，进度: 272/1422, A loss=0.72119, acc=0.48199 | B loss=0.35971, acc=0.83934（图片级累计）, time: 20.02s

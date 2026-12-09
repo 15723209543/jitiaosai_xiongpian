@@ -1,7 +1,7 @@
 五模型独立训练开始，device: cuda, CUDA可用: True, batch_size: 64
 训练顺序: cnn_v2 -> resnet18 -> densenet_lite -> efficientnet_b0 -> regnet_y_400mf；每个模型只与自己的最佳 AUC 比较。
 正类权重: [10.0, 10.0, 10.0, 10.0, 8.42, 4.43, 4.37, 3.53, 3.57, 1.4]
-未找到旧模型归档，前四个模型从随机参数开始: C:\Users\27616\Desktop\胸片题\三个不用的模型.zip
+未找到旧模型归档，前四个模型从随机参数开始: C:\Users\user\Desktop\胸片题\三个不用的模型.zip
 regnet_y_400mf 从随机参数开始，不加载外部预训练权重。
 训练前基线验证: cnn_v2
 验证（图片） 开始，进度: 0/1422
@@ -110,7 +110,7 @@ epoch: 1/80, model: efficientnet_b0, loss: 0.95179, acc: 0.7199, val_loss: 0.599
 epoch: 1/80, model: regnet_y_400mf, loss: 1.01300, acc: 0.6816, val_loss: 0.54516, val_acc: 0.6967, auc: 0.65964259, f1: 0.30739, time: 241.97s, best_epoch: 1
 组合更新判断 | 本轮 AUC=0.71369453 | 历史最佳 AUC=0.47636488 | 首轮可提交组合
 组合验证: epoch 1/80, AUC=0.71369453, F1=0.34269, acc=0.7308
-第 1 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+第 1 轮五个模型处理完成，统一参数已保存: C:\Users\user\Desktop\胸片题\submission\model\best_model.pth
 训练 epoch 2/80 cnn_v2（图片） 开始，进度: 0/30344
 训练 epoch 2/80 cnn_v2（图片） 进行中，进度: 2560/30344, loss: 0.87805, acc: 0.7485, time: 20.02s
 训练 epoch 2/80 cnn_v2（图片） 进行中，进度: 5248/30344, loss: 0.87632, acc: 0.7457, time: 40.02s
@@ -193,7 +193,7 @@ epoch: 2/80, model: efficientnet_b0, loss: 0.88236, acc: 0.7295, val_loss: 0.477
 epoch: 2/80, model: regnet_y_400mf, loss: 0.92723, acc: 0.7182, val_loss: 0.52922, val_acc: 0.6859, auc: 0.68378731, f1: 0.32091, time: 232.50s, best_epoch: 2
 组合更新判断 | 本轮 AUC=0.71816007 | 历史最佳 AUC=0.71369453 | 五模型整组更新
 组合验证: epoch 2/80, AUC=0.71816007, F1=0.33771, acc=0.7321
-第 2 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+第 2 轮五个模型处理完成，统一参数已保存: C:\Users\user\Desktop\胸片题\submission\model\best_model.pth
 训练 epoch 3/80 cnn_v2（图片） 开始，进度: 0/30344
 训练 epoch 3/80 cnn_v2（图片） 进行中，进度: 2560/30344, loss: 0.88881, acc: 0.7327, time: 20.00s
 训练 epoch 3/80 cnn_v2（图片） 进行中，进度: 5248/30344, loss: 0.87188, acc: 0.7338, time: 40.00s

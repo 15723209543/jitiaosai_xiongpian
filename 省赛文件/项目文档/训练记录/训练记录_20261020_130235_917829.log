@@ -40,7 +40,7 @@ epoch: 3/30, model: efficientnet_b0, loss: 0.85664, acc: 0.7355, val_loss: 0.522
 epoch: 3/30, model: regnet_y_400mf, loss: 0.89758, acc: 0.7229, val_loss: 0.50638, val_acc: 0.7310, auc: 0.69838192, f1: 0.32968, time: 252.39s, best_epoch: 3
 组合更新判断 | 本轮 AUC=0.72586307 | 历史最佳 AUC=0.71816007 | 五模型整组更新
 组合验证: epoch 3/30, AUC=0.72586307, F1=0.35866, acc=0.7126
-第 3 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+第 3 轮五个模型处理完成，统一参数已保存: C:\Users\user\Desktop\胸片题\submission\model\best_model.pth
 训练 epoch 4/30 cnn_v2（图片） 开始，进度: 0/30344
 训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 2560/30344, loss: 0.84467, acc: 0.7391, time: 20.02s
 训练 epoch 4/30 cnn_v2（图片） 进行中，进度: 5248/30344, loss: 0.84430, acc: 0.7402, time: 40.17s
@@ -120,7 +120,7 @@ epoch: 4/30, model: efficientnet_b0, loss: 0.83145, acc: 0.7368, val_loss: 0.489
 epoch: 4/30, model: regnet_y_400mf, loss: 0.87491, acc: 0.7273, val_loss: 0.53038, val_acc: 0.7150, auc: 0.70870178, f1: 0.32659, time: 236.81s, best_epoch: 4
 组合更新判断 | 本轮 AUC=0.73563930 | 历史最佳 AUC=0.72586307 | 五模型整组更新
 组合验证: epoch 4/30, AUC=0.73563930, F1=0.36530, acc=0.7038
-第 4 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+第 4 轮五个模型处理完成，统一参数已保存: C:\Users\user\Desktop\胸片题\submission\model\best_model.pth
 训练 epoch 5/30 cnn_v2（图片） 开始，进度: 0/30344
 训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 2688/30344, loss: 0.84422, acc: 0.7334, time: 20.02s
 训练 epoch 5/30 cnn_v2（图片） 进行中，进度: 5376/30344, loss: 0.82818, acc: 0.7474, time: 40.02s
@@ -201,7 +201,7 @@ epoch: 5/30, model: efficientnet_b0, loss: 0.80567, acc: 0.7452, val_loss: 0.470
 epoch: 5/30, model: regnet_y_400mf, loss: 0.85389, acc: 0.7320, val_loss: 0.48324, val_acc: 0.7220, auc: 0.71545120, f1: 0.34161, time: 237.92s, best_epoch: 5
 组合更新判断 | 本轮 AUC=0.73378943 | 历史最佳 AUC=0.73563930 | 保留
 组合验证: epoch 5/30, AUC=0.73378943, F1=0.35724, acc=0.7265
-第 5 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+第 5 轮五个模型处理完成，统一参数已保存: C:\Users\user\Desktop\胸片题\submission\model\best_model.pth
 训练 epoch 6/30 cnn_v2（图片） 开始，进度: 0/30344
 训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 2560/30344, loss: 0.81232, acc: 0.7566, time: 20.02s
 训练 epoch 6/30 cnn_v2（图片） 进行中，进度: 5248/30344, loss: 0.82881, acc: 0.7485, time: 40.03s
@@ -278,7 +278,7 @@ epoch: 6/30, model: efficientnet_b0, loss: 0.77521, acc: 0.7472, val_loss: 0.495
 epoch: 6/30, model: regnet_y_400mf, loss: 0.83970, acc: 0.7348, val_loss: 0.51935, val_acc: 0.7125, auc: 0.71972667, f1: 0.34950, time: 217.22s, best_epoch: 6
 组合更新判断 | 本轮 AUC=0.73371924 | 历史最佳 AUC=0.73563930 | 保留
 组合验证: epoch 6/30, AUC=0.73371924, F1=0.36306, acc=0.7029
-第 6 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+第 6 轮五个模型处理完成，统一参数已保存: C:\Users\user\Desktop\胸片题\submission\model\best_model.pth
 训练 epoch 7/30 cnn_v2（图片） 开始，进度: 0/30344
 训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 2816/30344, loss: 0.84842, acc: 0.7408, time: 20.02s
 训练 epoch 7/30 cnn_v2（图片） 进行中，进度: 5632/30344, loss: 0.83252, acc: 0.7392, time: 40.03s
@@ -356,7 +356,7 @@ epoch: 7/30, model: efficientnet_b0, loss: 0.74458, acc: 0.7528, val_loss: 0.532
 epoch: 7/30, model: regnet_y_400mf, loss: 0.81572, acc: 0.7401, val_loss: 0.48923, val_acc: 0.7264, auc: 0.72152966, f1: 0.36174, time: 238.78s, best_epoch: 7
 组合更新判断 | 本轮 AUC=0.73747087 | 历史最佳 AUC=0.73563930 | 五模型整组更新
 组合验证: epoch 7/30, AUC=0.73747087, F1=0.37330, acc=0.7329
-第 7 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+第 7 轮五个模型处理完成，统一参数已保存: C:\Users\user\Desktop\胸片题\submission\model\best_model.pth
 训练 epoch 8/30 cnn_v2（图片） 开始，进度: 0/30344
 训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 2560/30344, loss: 0.83289, acc: 0.7456, time: 20.01s
 训练 epoch 8/30 cnn_v2（图片） 进行中，进度: 5184/30344, loss: 0.81822, acc: 0.7488, time: 40.01s
@@ -429,7 +429,7 @@ epoch: 8/30, model: efficientnet_b0, loss: 0.70525, acc: 0.7631, val_loss: 0.496
 epoch: 8/30, model: regnet_y_400mf, loss: 0.79793, acc: 0.7434, val_loss: 0.51499, val_acc: 0.6925, auc: 0.72440583, f1: 0.35717, time: 210.56s, best_epoch: 8
 组合更新判断 | 本轮 AUC=0.74154925 | 历史最佳 AUC=0.73747087 | 五模型整组更新
 组合验证: epoch 8/30, AUC=0.74154925, F1=0.36862, acc=0.7107
-第 8 轮五个模型处理完成，统一参数已保存: C:\Users\27616\Desktop\胸片题\submission\model\best_model.pth
+第 8 轮五个模型处理完成，统一参数已保存: C:\Users\user\Desktop\胸片题\submission\model\best_model.pth
 训练 epoch 9/30 cnn_v2（图片） 开始，进度: 0/30344
 训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 2880/30344, loss: 0.82528, acc: 0.7398, time: 20.02s
 训练 epoch 9/30 cnn_v2（图片） 进行中，进度: 5632/30344, loss: 0.82330, acc: 0.7366, time: 40.02s
